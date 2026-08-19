@@ -165,6 +165,20 @@ def cmd_heatmap(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def cmd_dashboard(args: argparse.Namespace, settings: Settings) -> int:
+    """Tableau de bord HTML autonome → ``out/dashboard.html``."""
+    from .dashboard import build_dashboard  # import tardif : Pillow
+
+    conn = db.connect(settings.db_path)
+    try:
+        path = build_dashboard(conn, settings)
+    finally:
+        conn.close()
+    print(f"Tableau de bord : {path}")
+    print("Ouvre-le dans ton navigateur (double-clic, ou `start` sous Windows).")
+    return 0
+
+
 def _print_death_context(death: Death) -> None:
     """Affiche le contexte d'une mort pour la boucle de validation."""
     minute, second = divmod(death.game_ts_ms // 1000, 60)
@@ -299,6 +313,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--last", type=int, default=None, metavar="N",
                    help="limiter aux N dernières parties")
     p.set_defaults(func=cmd_heatmap)
+
+    p = sub.add_parser("dashboard",
+                       help="tableau de bord visuel HTML (autonome, partageable)")
+    p.set_defaults(func=cmd_dashboard)
 
     p = sub.add_parser("validate", help="boucle interactive de validation des tags")
     p.add_argument("match_id", help="partie à valider")

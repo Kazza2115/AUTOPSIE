@@ -96,7 +96,8 @@ Détails imposés :
 class RiotIngestor:
     def __init__(self, settings: Settings): ...
     def resolve_puuid(self) -> str                       # account-v1 by-riot-id
-    def fetch_match_ids(self, count: int = 50) -> list[str]  # filtré queue_id
+    def fetch_match_ids(self, count: int = 50) -> list[str]
+        # filtré queue_id + start_time=settings.since_epoch_s (début du suivi)
     def fetch_match(self, match_id: str) -> tuple[dict, dict]  # (match, timeline)
 ```
 
@@ -215,6 +216,12 @@ def process_match(conn, settings, match_dto: dict, timeline_dto: dict,
 def render_match_images(conn, settings, match_id: str) -> Path
 def refresh_tags(conn, settings) -> int   # re-taggue TOUTES les parties (recalibrage)
 
+# dashboard.py
+def build_dashboard(conn, settings) -> Path   # out/dashboard.html autonome :
+    # tuiles KPI vs cibles, barres morts/partie + ligne de cible, distribution
+    # des tags, heatmap et cartes embarquées en base64, tableau des morts par
+    # partie. SVG une teinte par série, thème clair/sombre (prefers-color-scheme).
+
 # report.py
 def build_match_report(conn, settings, match_id: str) -> Path   # out/<id>/autopsie.md
     # régénère carte.png / mort_N.png si absents (jamais de lien mort)
@@ -237,6 +244,7 @@ autopsie ingest [--count 50]           # via API Riot (RIOT_API_KEY requis)
 autopsie ingest --from-files M.json T.json   # hors-ligne (démo/tests)
 autopsie demo                          # ingère demo_game() → rapport complet (offline)
 autopsie report [MATCH_ID | --all]     # (re)génère les rapports
+autopsie dashboard                     # tableau de bord HTML autonome
 autopsie heatmap [--last N]            # PNG heatmap cumulée
 autopsie validate MATCH_ID             # boucle interactive : tag par mort (1 touche)
 autopsie refresh-tags                  # re-applique les règles (après calibrage)

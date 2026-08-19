@@ -7,6 +7,8 @@ tag_line = "STP"
 platform = "euw1"     # plateforme (league-v4 & co)
 region = "europe"     # routage continental (match-v5, account-v1)
 queue_id = 420        # 420 = classée soloQ
+since = "2026-08-19"  # début du suivi : seules les parties à partir de cette
+                      # date sont ingérées (première Tristana du 19.08.2026)
 
 [paths]
 db = "data/autopsie.sqlite3"

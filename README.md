@@ -47,9 +47,10 @@ autopsie demo
 « produit personnel » dès la semaine 1, cf. GDD §4) :
 
 ```bash
-cp config.toml.example config.toml     # ajuster Riot ID / plateforme si besoin
+cp config.toml.example config.toml     # ajuster Riot ID / date de début si besoin
 export RIOT_API_KEY="RGAPI-..."
-autopsie ingest --count 50             # les 50 dernières parties classées
+autopsie ingest --count 50             # les parties classées depuis `since`
+autopsie dashboard                     # tableau de bord HTML → out/dashboard.html
 autopsie report --all                  # dossiers d'autopsie par partie
 autopsie heatmap                       # heatmap cumulée des morts
 autopsie validate EUW1_xxxxxxxxxx      # boucle de validation (1 touche par mort)
@@ -64,6 +65,7 @@ autopsie validate EUW1_xxxxxxxxxx      # boucle de validation (1 touche par mort
 | `autopsie ingest --from-files M.json T.json` | Ingestion hors-ligne depuis des DTO sauvegardés |
 | `autopsie demo` | Partie synthétique de démonstration, sans réseau |
 | `autopsie report [MATCH_ID \| --all]` | Génère `out/<match_id>/autopsie.md` |
+| `autopsie dashboard` | **Tableau de bord visuel** : un seul fichier HTML autonome (KPI, graphiques, heatmap, cartes, morts) |
 | `autopsie heatmap [--last N]` | Heatmap cumulée `out/heatmap.png` |
 | `autopsie validate MATCH_ID` | Validation/correction humaine des tags |
 | `autopsie refresh-tags` | Re-applique les règles après recalibrage des seuils |

@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import tomllib
 from dataclasses import dataclass, field, fields, replace
+from datetime import datetime
 from pathlib import Path
 
 DEFAULT_CONFIG_PATH = Path("config.toml")
@@ -50,6 +51,7 @@ class Settings:
     platform: str = "euw1"
     region: str = "europe"
     queue_id: int = 420
+    since: str | None = None    # début du suivi ("2026-08-19" ou "19.08.2026")
     db_path: Path = Path("data/autopsie.sqlite3")
     assets_dir: Path = Path("assets")
     out_dir: Path = Path("out")
@@ -59,6 +61,21 @@ class Settings:
     @property
     def riot_id(self) -> str:
         return f"{self.game_name}#{self.tag_line}"
+
+    @property
+    def since_epoch_s(self) -> int | None:
+        """``since`` en secondes epoch (minuit local), pour l'API Riot."""
+        if not self.since:
+            return None
+        for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y"):
+            try:
+                return int(datetime.strptime(self.since, fmt).timestamp())
+            except ValueError:
+                continue
+        raise ValueError(
+            f"date `since` illisible : {self.since!r} "
+            "(formats acceptés : 2026-08-19, 19.08.2026, 19/08/2026)"
+        )
 
     @property
     def api_key(self) -> str:
@@ -94,6 +111,7 @@ def load_settings(path: Path | None = None) -> Settings:
         platform=riot.get("platform", Settings.platform),
         region=riot.get("region", Settings.region),
         queue_id=riot.get("queue_id", Settings.queue_id),
+        since=riot.get("since", Settings.since),
         db_path=Path(paths.get("db", Settings.db_path)),
         assets_dir=Path(paths.get("assets", Settings.assets_dir)),
         out_dir=Path(paths.get("out", Settings.out_dir)),

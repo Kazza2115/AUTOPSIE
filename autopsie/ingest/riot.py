@@ -47,12 +47,15 @@ class RiotIngestor:
         return self._puuid
 
     def fetch_match_ids(self, count: int = 50) -> list[str]:
-        """Derniers IDs de parties, filtrés sur ``settings.queue_id``."""
+        """Derniers IDs de parties, filtrés sur ``settings.queue_id``
+        et sur ``settings.since`` (début du suivi) s'il est configuré."""
+        kwargs: dict = {"count": count, "queue": self.settings.queue_id}
+        if self.settings.since_epoch_s is not None:
+            kwargs["start_time"] = self.settings.since_epoch_s
         ids = self._match_api().match.matchlist_by_puuid(
             self.settings.region,
             self.resolve_puuid(),
-            count=count,
-            queue=self.settings.queue_id,
+            **kwargs,
         )
         return list(ids)
 
