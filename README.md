@@ -40,6 +40,9 @@ tous les rapports, pour voir l'outil fonctionner de bout en bout :
 autopsie demo
 ```
 
+> La démo s'appuie sur `tests/factories.py` : elle suppose un checkout du
+> dépôt (pas seulement le paquet installé) — c'est le cas d'usage normal.
+
 **Avec ta clé Riot** (à demander sur https://developer.riotgames.com — clé
 « produit personnel » dès la semaine 1, cf. GDD §4) :
 

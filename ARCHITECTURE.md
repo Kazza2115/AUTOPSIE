@@ -44,7 +44,10 @@ tout ; il est appelable hors-ligne avec des DTO venus de fichiers (tests, démo)
 
 - **Frame la plus proche** d'un instant t (ms) : `minute = (t + 30000) // 60000`
   (bornée à la dernière frame). Les frames réelles ont un léger jitter :
-  la minute d'une frame = `round(frame["timestamp"] / 60000)`.
+  la minute d'une frame = `round(frame["timestamp"] / 60000)`. La timeline
+  réelle se termine par une frame PARTIELLE hors grille : si deux frames
+  arrondissent à la même minute, la plus récente gagne (dédoublonnage dans
+  `extract_player_frames`).
 - **Distances** : euclidiennes, en unités de jeu (carte [0, 15000]²).
 - `gameDuration` : en secondes si < 100000, sinon en millisecondes (vieux matchs).
 - Position des wards : la timeline n'en fournit PAS → approximée par la
@@ -204,12 +207,17 @@ def fetch_map_background(assets_dir: Path, version: str = "latest") -> Path
 
 ```python
 # pipeline.py
-def process_match(conn, settings, match_dto: dict, timeline_dto: dict) -> MatchSummary
+def process_match(conn, settings, match_dto: dict, timeline_dto: dict,
+                  puuid: str | None = None) -> MatchSummary
     # normalize → db (idempotent) → tag_all_deaths → images out/<match_id>/
+    # puuid explicite prioritaire (fiable après un rename) ; sinon Riot ID
+    # de la config, comparé sans casse.
+def render_match_images(conn, settings, match_id: str) -> Path
 def refresh_tags(conn, settings) -> int   # re-taggue TOUTES les parties (recalibrage)
 
 # report.py
 def build_match_report(conn, settings, match_id: str) -> Path   # out/<id>/autopsie.md
+    # régénère carte.png / mort_N.png si absents (jamais de lien mort)
 def build_global_report(conn, settings) -> Path                 # out/rapport-global.md + heatmap.png
 ```
 
@@ -257,7 +265,8 @@ Erreurs : 404 si id inconnu, 422 si tag hors `ALL_TAGS`.
 - `sync/__init__.py` : `class OffsetCalibrator` — docstring de l'algo (ROI
   horloge, template matching, offset médian sur ~10 frames) + `NotImplementedError`.
 - `clip/__init__.py` : `build_ffmpeg_args(vod_path, offset_s, death_ts_ms,
-  before_s=20, after_s=5, out_path) -> list[str]` (pur, TESTÉ) +
+  before_s=20, after_s=5, *, out_path) -> list[str]` (pur, TESTÉ ;
+  `out_path` keyword-only — il suit des paramètres avec défauts) +
   `cut_clip(...)` qui appelle ffmpeg via subprocess (non testé).
 - `verdict/__init__.py` : `VERDICT_PROMPT_TEMPLATE` (fr) + `class VerdictClient`
   stub `NotImplementedError` (API Claude, V1.5).
