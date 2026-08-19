@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+.pytest_cache/
+
+# Données locales (jamais versionnées)
+data/
+out/
+assets/*.png
+*.sqlite3
+
+# Config personnelle (clé API, chemins locaux) — garder config.toml.example
+config.toml
+.env

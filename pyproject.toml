@@ -1,0 +1,27 @@
+[project]
+name = "autopsie"
+version = "0.1.0"
+description = "AUTOPSIE — review post-game semi-automatique pour ADC soloQ (API Riot first, vidéo seconde)"
+requires-python = ">=3.11"
+dependencies = [
+    "riotwatcher>=3.3",
+    "Pillow>=10.0",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "httpx>=0.27"]
+
+[project.scripts]
+autopsie = "autopsie.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["autopsie*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

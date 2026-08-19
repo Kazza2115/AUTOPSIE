@@ -1,0 +1,21 @@
+# Copier ce fichier vers config.toml et ajuster.
+# La clé API Riot vient de l'environnement : export RIOT_API_KEY="RGAPI-..."
+
+[riot]
+game_name = "Somalien Affamé"
+tag_line = "STP"
+platform = "euw1"     # plateforme (league-v4 & co)
+region = "europe"     # routage continental (match-v5, account-v1)
+queue_id = 420        # 420 = classée soloQ
+
+[paths]
+db = "data/autopsie.sqlite3"
+assets = "assets"
+out = "out"
+# vod_dir = "D:/VODs"   # dossier surveillé (V1, module M2/M3)
+
+# Seuils du moteur de règles (GDD §6) — décommenter pour surcharger
+# [thresholds]
+# r1_ally_distance = 2500.0
+# r2_ward_distance = 1200.0
+# r4_tower_distance = 900.0
