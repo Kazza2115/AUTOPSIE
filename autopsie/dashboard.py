@@ -14,8 +14,9 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-from . import db
+from . import coach, db
 from .config import Settings
+from .coach import CoachReport
 from .constants import TARGET_CS_MIN, TARGET_KP, TARGET_MAX_DEATHS
 from .mapping import render
 from .models import Death, MatchSummary
@@ -195,6 +196,100 @@ def _match_card(conn: sqlite3.Connection, settings: Settings,
 class="map">{table}</div></details>"""
 
 
+def _coach_section(r: CoachReport) -> str:
+    """Les constats du coach : les 3 premiers en évidence, le reste replié."""
+    if not r.insights:
+        return ('<p class="muted">Pas encore assez de données pour des constats '
+                'fiables — le coach parle à partir de ~5 morts enregistrées.</p>')
+    cards = []
+    for i, ins in enumerate(r.insights, start=1):
+        cards.append(f"""<div class="coach-card">
+<div class="coach-rank">{i}</div><div>
+<div class="coach-title">{_esc(ins.title)}</div>
+<p class="coach-msg">{_esc(ins.message)}</p>
+<p class="coach-ev muted">📊 {_esc(ins.evidence)}</p></div></div>""")
+    top, rest = cards[:3], cards[3:]
+    html_out = "".join(top)
+    if rest:
+        html_out += (f"<details><summary class='muted'>{len(rest)} autre(s) "
+                     f"constat(s)</summary>{''.join(rest)}</details>")
+    return html_out
+
+
+def _analysis_tiles(r: CoachReport) -> str:
+    tiles = []
+    if r.first_death_avg_min is not None:
+        tiles.append(_tile("Première mort (moyenne)",
+                           f"min {r.first_death_avg_min:.0f}", None, None))
+    if r.isolated_share is not None:
+        tiles.append(_tile("Morts isolées (> 2 500 u)",
+                           _pct(r.isolated_share), None, None))
+    if r.ahead_share is not None:
+        tiles.append(_tile("Morts en étant devant", _pct(r.ahead_share), None, None))
+    if r.wards_per_min is not None:
+        tiles.append(_tile("Wards posées / min", _fr(r.wards_per_min, 2), None, None))
+    return '<div class="tiles">' + "".join(tiles) + "</div>" if tiles else ""
+
+
+def _slices_chart(slices: list[tuple[str, float]]) -> str:
+    """CS/min par tranche de 5 min, avec la ligne de cible 7,3."""
+    if not slices:
+        return '<p class="muted">Pas assez de frames pour découper le farm.</p>'
+    w, h, pad_l, pad_b, pad_t = 640, 190, 34, 26, 14
+    plot_w, plot_h = w - pad_l - 8, h - pad_t - pad_b
+    y_max = max(TARGET_CS_MIN + 1, max(v for _, v in slices)) * 1.15
+    slot = plot_w / len(slices)
+    bar_w = max(10, min(56, slot - 8))
+
+    def y_of(v: float) -> float:
+        return pad_t + plot_h * (1 - v / y_max)
+
+    parts = []
+    for gy in range(0, int(y_max) + 1, 2):
+        parts.append(f'<line x1="{pad_l}" y1="{y_of(gy):.1f}" x2="{w - 8}" '
+                     f'y2="{y_of(gy):.1f}" class="grid"/>'
+                     f'<text x="{pad_l - 6}" y="{y_of(gy) + 4:.1f}" class="tick" '
+                     f'text-anchor="end">{gy}</text>')
+    ty = y_of(TARGET_CS_MIN)
+    parts.append(f'<line x1="{pad_l}" y1="{ty:.1f}" x2="{w - 8}" y2="{ty:.1f}" '
+                 f'class="target"/><text x="{w - 10}" y="{ty - 5:.1f}" class="tick" '
+                 f'text-anchor="end">cible ≥ {_fr(TARGET_CS_MIN)}</text>')
+    for i, (label, v) in enumerate(slices):
+        x = pad_l + i * slot + (slot - bar_w) / 2
+        top, base_y = y_of(v), y_of(0)
+        bh = max(0.0, base_y - top)
+        rr = min(3, bar_w / 2, bh)
+        d = (f"M{x:.1f},{base_y:.1f} v{-(bh - rr):.1f} q0,{-rr} {rr},{-rr} "
+             f"h{bar_w - 2 * rr:.1f} q{rr},0 {rr},{rr} v{bh - rr:.1f} z") if bh else ""
+        parts.append(f'<path d="{d}" class="bar">'
+                     f'<title>{_esc(label)} min : {_fr(v)} CS/min</title></path>'
+                     f'<text x="{x + bar_w / 2:.1f}" y="{h - 8}" class="tick" '
+                     f'text-anchor="middle">{_esc(label)}</text>')
+    return (f'<svg viewBox="0 0 {w} {h}" role="img" '
+            f'aria-label="CS par minute par tranche">{"".join(parts)}</svg>')
+
+
+def _phase_chart(phases: dict[str, int]) -> str:
+    labels = [("early", f"early (< {coach.EARLY_END_MIN} min)"),
+              ("mid", f"mid ({coach.EARLY_END_MIN}-{coach.MID_END_MIN} min)"),
+              ("late", f"late (> {coach.MID_END_MIN} min)")]
+    w, row_h, pad_l = 640, 30, 210
+    h = len(labels) * row_h + 8
+    v_max = max(1, max(phases.get(k, 0) for k, _ in labels))
+    parts = []
+    for i, (key, label) in enumerate(labels):
+        n, y = phases.get(key, 0), i * row_h + 4
+        bw = max(3, (w - pad_l - 60) * n / v_max) if n else 0
+        bar = (f'<path d="M{pad_l},{y + 3} h{bw - 3:.1f} q3,0 3,3 v16 q0,3 -3,3 '
+               f'h{-(bw - 3):.1f} z" class="bar">'
+               f'<title>{_esc(label)} : {n} mort(s)</title></path>') if n else ""
+        parts.append(f'<text x="{pad_l - 8}" y="{y + 15}" class="lbl" '
+                     f'text-anchor="end">{_esc(label)}</text>{bar}'
+                     f'<text x="{pad_l + bw + 8:.1f}" y="{y + 15}" class="val">{n}</text>')
+    return (f'<svg viewBox="0 0 {w} {h}" role="img" '
+            f'aria-label="Morts par phase de jeu">{"".join(parts)}</svg>')
+
+
 # ---------------------------------------------------------------------------
 # Assemblage
 # ---------------------------------------------------------------------------
@@ -245,6 +340,13 @@ table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
 th { text-align: left; color: var(--text-2); font-weight: 600; }
 th, td { padding: 5px 8px; border-bottom: 1px solid var(--border);
   font-variant-numeric: tabular-nums; }
+.coach-card { display: flex; gap: 14px; background: var(--surface-2);
+  border: 1px solid var(--border); border-left: 4px solid var(--series-1);
+  border-radius: 10px; padding: 14px 16px; margin: 10px 0; }
+.coach-rank { font-size: 22px; font-weight: 700; color: var(--series-1);
+  min-width: 26px; }
+.coach-title { font-weight: 600; font-size: 16px; }
+.coach-msg { margin: 4px 0; } .coach-ev { margin: 0; font-size: 13px; }
 footer { margin-top: 40px; font-size: 13px; color: var(--muted); }
 """
 
@@ -264,6 +366,7 @@ def build_dashboard(conn: sqlite3.Connection, settings: Settings) -> Path:
     else:
         kpi = db.kpi_summary(conn)
         counts = db.tag_counts(conn)
+        coach_r = coach.build_report(conn, settings.thresholds)
         heat = _b64_image(render.render_heatmap(
             db.all_death_points(conn), settings.assets_dir))
         dominant = ""
@@ -278,8 +381,15 @@ def build_dashboard(conn: sqlite3.Connection, settings: Settings) -> Path:
                             "— continue d’accumuler des parties taggées.</p>")
         body = f"""
 {_tiles(kpi)}
+{_analysis_tiles(coach_r)}
+<h2>🎯 Le coach — constats prioritaires</h2>
+{_coach_section(coach_r)}
 <h2>Morts par partie</h2>
 {_deaths_chart(matches)}
+<h2>Discipline de farm — CS/min par tranche de 5 min</h2>
+{_slices_chart(coach_r.cs_slices)}
+<h2>Quand je meurs — morts par phase de jeu</h2>
+{_phase_chart(coach_r.deaths_by_phase)}
 <h2>Pourquoi je meurs — distribution des tags</h2>
 {dominant}
 {_tags_chart(counts)}

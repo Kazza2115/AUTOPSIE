@@ -81,9 +81,14 @@ class Settings:
     def api_key(self) -> str:
         key = os.environ.get("RIOT_API_KEY", "")
         if not key:
+            # Repli une-touche : fichier local (jamais versionné, cf. .gitignore)
+            key_file = Path("riot_api_key.txt")
+            if key_file.exists():
+                key = key_file.read_text(encoding="utf-8").strip()
+        if not key:
             raise RuntimeError(
-                "RIOT_API_KEY absent de l'environnement — "
-                "exporter la clé personnelle Riot avant l'ingestion."
+                "Clé Riot introuvable : exporter RIOT_API_KEY, ou écrire la clé "
+                "dans un fichier riot_api_key.txt à côté de l'outil."
             )
         return key
 

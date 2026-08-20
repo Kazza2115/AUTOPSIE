@@ -16,3 +16,4 @@ assets/*.png
 # Config personnelle (clé API, chemins locaux) — garder config.toml.example
 config.toml
 .env
+riot_api_key.txt
