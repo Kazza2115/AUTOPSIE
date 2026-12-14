@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.4.2"
+__version__ = "1.5.0"
 
 import base64
 import json
@@ -591,6 +591,16 @@ def sync(conn: sqlite3.Connection, cfg: dict, verbose: bool = True):
     key = cfg["api_key"]
     name_q = urllib.parse.quote(cfg["riot_id"])
     tag_q = urllib.parse.quote(cfg["tag_line"])
+
+    # Verrou anti-mélange : chaque base appartient à UN compte, point.
+    actuel = f"{cfg.get('riot_id', '')}#{cfg.get('tag_line', '')}"
+    proprietaire = meta_get(conn, "riot_id")
+    if proprietaire and proprietaire.lower() != actuel.lower():
+        raise RuntimeError(
+            f"cette base appartient à {proprietaire} — je refuse d'y "
+            f"mélanger les parties de {actuel}")
+    if not proprietaire:
+        meta_set(conn, "riot_id", actuel)
 
     puuid = meta_get(conn, "puuid")
     if not puuid:
@@ -1908,7 +1918,7 @@ footer {{ color:var(--fog); font-size:12.5px; margin-top:26px; }}
 </style></head><body>
 {scene}
 <nav class="topbar">
-  <div class="brand">AUTOPSIE<b>.</b><span>coach de campagne</span></div>
+  <div class="brand">AUTOPSIE<b>.</b><span>{(campagne or {}).get("compte") or "coach de campagne"}</span></div>
   <div class="chips">
     <span class="chip2" style="color:{tier_col};border-color:{tier_col}66;background:{tier_col}18">{rang_txt}</span>
     {delta_rush}
@@ -2262,6 +2272,56 @@ def lcu_champ_select(cfg):
         return None, "hors champ select" if e.code == 404 else f"LCU {e.code}"
     except Exception:
         return None, "client injoignable"
+
+
+def lcu_compte(cfg):
+    """Le compte actuellement connecté dans le client LoL :
+    ('Nom', 'TAG') ou None si client fermé / pas connecté."""
+    lf = trouver_lockfile(cfg)
+    if not lf:
+        return None
+    try:
+        parts = lf.read_text(encoding="utf-8", errors="ignore").split(":")
+        port, pwd = parts[2], parts[3]
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        auth = base64.b64encode(f"riot:{pwd}".encode()).decode()
+        req = urllib.request.Request(
+            f"https://127.0.0.1:{port}/lol-summoner/v1/current-summoner",
+            headers={"Authorization": f"Basic {auth}"})
+        with urllib.request.urlopen(req, timeout=3, context=ctx) as r:
+            d = json.loads(r.read().decode("utf-8"))
+        g = d.get("gameName") or (d.get("displayName") or "").split("#")[0]
+        t = d.get("tagLine", "")
+        return (g, t) if g and t else None
+    except Exception:
+        return None
+
+
+def activer_compte(cfg, g, t):
+    """Pointe l'appli sur le compte g#t : cfg (en mémoire) + base DÉDIÉE.
+    Un compte = une base ; le principal garde autopsie.db, chaque autre
+    compte a la sienne (autopsie-<nom>.db). Rend True si on a basculé."""
+    global DB_PATH
+    if (g.lower(), t.lower()) == (cfg.get("riot_id", "").lower(),
+                                  cfg.get("tag_line", "").lower()):
+        return False
+    try:
+        principal = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        principal = {}
+    if (g.lower(), t.lower()) == ((principal.get("riot_id") or "").lower(),
+                                  (principal.get("tag_line") or "").lower()):
+        DB_PATH = BASE / "autopsie.db"
+    else:
+        brut = f"{g}-{t}".lower()
+        slug = "".join(c if c.isalnum() else "-" for c in brut)
+        while "--" in slug:
+            slug = slug.replace("--", "-")
+        DB_PATH = BASE / f"autopsie-{slug.strip('-')}.db"
+    cfg["riot_id"], cfg["tag_line"] = g, t
+    return True
 
 
 def live_game():
@@ -3335,7 +3395,8 @@ def generer_mot(conn, cfg, motif):
     campagne = {"baseline": meta_get(conn, "baseline"),
                 "peak": meta_get(conn, "peak"),
                 "rush_depart": meta_get(conn, "rush_depart"),
-                "jours_abs": meta_get(conn, "abs_par_jour")}
+                "jours_abs": meta_get(conn, "abs_par_jour"),
+                "compte": meta_get(conn, "riot_id")}
     pool = pool_auto(rows)
     cib = cibles_pour(agg["role"], (rank or {}).get("tier"))
     dossier = (f"[Contexte immédiat : {motif}]\n\n"
@@ -3455,7 +3516,8 @@ def regen(conn) -> Path:
     campagne = {"baseline": meta_get(conn, "baseline"),
                 "peak": meta_get(conn, "peak"),
                 "rush_depart": meta_get(conn, "rush_depart"),
-                "jours_abs": meta_get(conn, "abs_par_jour")}
+                "jours_abs": meta_get(conn, "abs_par_jour"),
+                "compte": meta_get(conn, "riot_id")}
     mot = meta_get(conn, "mot_ia")
     if mot and mot.get("date") != str(date.today()):
         mot = None
@@ -3599,6 +3661,24 @@ def coach(cfg, sync_min=5):
                         - derniere["duration"] * 1000 > 40 * 60000):
                     generer_mot(conn, cfg, "fin de session détectée "
                                 "(40 minutes sans nouvelle partie)")
+            # 2 ter — le compte connecté a-t-il changé ? (multi-comptes)
+            if tick % 30 == 0:
+                c_lcu = lcu_compte(cfg)
+                if c_lcu and activer_compte(cfg, *c_lcu):
+                    print(f"   Bascule de compte → {c_lcu[0]}#{c_lcu[1]} "
+                          f"(base séparée)")
+                    toast(f"Compte détecté : {c_lcu[0]}#{c_lcu[1]}",
+                          "Je bascule l'analyse. Base séparée — aucun "
+                          "mélange avec ton compte principal. Historique "
+                          "complet au prochain lancement.")
+                    conn.close()
+                    conn = db_connect()
+                    try:
+                        sync(conn, cfg, verbose=False)
+                        regen(conn)
+                    except Exception as e:
+                        print(f"   (première synchro du compte : {e})")
+                    definir_vue("dashboard")
             # 3 — champ select (toutes les 3 s)
             session, _ = lcu_champ_select(cfg)
             if session:
@@ -3761,6 +3841,12 @@ def main():
     if "--coach" in args:
         i = args.index("--coach")
         mins = int(args[i + 1]) if i + 1 < len(args) and args[i + 1].isdigit() else 5
+        compte_lcu = lcu_compte(cfg)
+        if compte_lcu and activer_compte(cfg, *compte_lcu):
+            print(f"\nCompte connecté dans le client : "
+                  f"{compte_lcu[0]}#{compte_lcu[1]} — j'analyse celui-là. "
+                  f"Sa base est séparée : aucun mélange avec ton compte "
+                  f"principal.")
         conn0 = db_connect()
         try:
             premiere = conn0.execute(
