@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 
 import base64
 import json
@@ -443,7 +443,13 @@ def entretien(cfg, force=False):
 # ----------------------------------------------------------------------------
 def riot_get(url: str, key: str):
     time.sleep(RATE_SLEEP)
-    req = urllib.request.Request(url, headers={"X-Riot-Token": key})
+    req = urllib.request.Request(url, headers={
+        "X-Riot-Token": key,
+        "User-Agent": "Autopsie/1.3 (coach perso; "
+                      "+https://github.com/Kazza2115/autopsie)",
+        "Accept": "application/json",
+        "Accept-Language": "fr-CH,fr;q=0.9",
+    })
     for attempt in range(4):
         try:
             with urllib.request.urlopen(req, timeout=20) as resp:
@@ -456,10 +462,13 @@ def riot_get(url: str, key: str):
                 continue
             if e.code in (401, 403):
                 raise ApiKeyError(
-                    "Clé API refusée ou expirée. Régénère-la sur "
-                    "developer.riotgames.com puis relance avec --reset-key — "
-                    "ou mieux : demande-y la Personal API Key (Register "
-                    "Product), qui n'expire jamais."
+                    f"Riot a refusé la clé ({e.code}) sur "
+                    f"{urllib.parse.urlparse(url).netloc}. Si cette clé "
+                    f"fonctionne dans ton navigateur : relance simplement "
+                    f"l'appli (elle se met à jour toute seule). Sinon : "
+                    f"--reset-key — ou ta Personal Key attend peut-être "
+                    f"encore l'approbation Riot (prends la clé de dev du "
+                    f"tableau de bord en attendant)."
                 )
             if e.code == 404:
                 return None
