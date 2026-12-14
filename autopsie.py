@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.4.1"
+__version__ = "1.4.2"
 
 import base64
 import json
@@ -1226,7 +1226,53 @@ def briefing_html(rows, agg, rank, campagne, pool, cib):
                     if nem else ", et rien d'autre ne monte sur le pont."))
     corps = "".join(f"<p class='br'>{p}</p>" for p in prose)
     return (f"<div class='panneau briefing'><h2>Le briefing</h2>"
-            f"<p class='une'>{une}</p>{corps}</div>")
+            f"<p class='une'>{une}</p>"
+            f"<details class='plus'><summary>le brief complet</summary>"
+            f"{corps}</details></div>")
+
+
+def stats_jour(rows, agg, campagne, cib):
+    """TES chiffres, en tête de page : la session du jour d'abord."""
+    r = rush_cfg()
+    today = date.today()
+    auj = [x for x in rows if x["day"] == today]
+    v = sum(1 for x in auj if x["win"])
+    p_ = len(auj) - v
+    jmap = (campagne or {}).get("jours_abs") or {}
+    lp_txt, lp_col = "—", C["fog"]
+    if str(today) in jmap:
+        avant = [k for k in sorted(jmap) if k < str(today)]
+        if avant:
+            dl = jmap[str(today)] - jmap[avant[-1]]
+            lp_txt = f"{'+' if dl >= 0 else ''}{dl}"
+            lp_col = C["teal"] if dl >= 0 else C["blood"]
+    we = today.weekday() >= 5
+    budget = r.get("budget_weekend" if we else "budget_semaine", 6)
+    jour_col = (C["teal"] if v > p_ else
+                C["blood"] if p_ > v else C["bone"])
+    wr20 = agg.get("r20_wr")
+    wr_txt = f"{wr20}%" if wr20 is not None else "—"
+    wr_col = (C["fog"] if wr20 is None else C["teal"] if wr20 >= 55
+              else C["blood"] if wr20 < 48 else C["bone"])
+    m20 = agg.get("r20_deaths")
+    m_txt = fnum(m20) if m20 is not None else "—"
+    m_col = (C["fog"] if m20 is None else
+             C["teal"] if m20 <= cib["deaths"] else C["blood"])
+    cf = r.get("couvre_feu", "20:30")
+    return f"""<div class="grille-kpi">
+  <div class='carte'><p class='k-l'>Aujourd'hui</p>
+    <p class='k-v' style='color:{jour_col}'>{v}V · {p_}D</p>
+    <p class='k-c'>{len(auj)}/{budget} du budget · couvre-feu {cf}</p></div>
+  <div class='carte'><p class='k-l'>LP du jour</p>
+    <p class='k-v' style='color:{lp_col}'>{lp_txt}</p>
+    <p class='k-c'>mesuré au rang, pas à l'estime</p></div>
+  <div class='carte'><p class='k-l'>Forme — 20 dernières</p>
+    <p class='k-v' style='color:{wr_col}'>{wr_txt}</p>
+    <p class='k-c'>winrate saison : {agg.get('wr', '—')} %</p></div>
+  <div class='carte'><p class='k-l'>Morts / partie</p>
+    <p class='k-v' style='color:{m_col}'>{m_txt}</p>
+    <p class='k-c'>contrat ≤ {fnum(cib['deaths'])} · 20 dernières</p></div>
+</div>"""
 
 
 def panneau_rush(rank, campagne, agg):
@@ -1508,14 +1554,18 @@ def rendu_html(rows, deaths, rank, agg, last_sync, campagne=None, demo=False,
     # Le verdict du coach ----------------------------------------------------
     verdicts = verdict_coach(rows, agg, pool, cib, rank, duos)
     v_html = []
-    for i, (sev, cls, titre, texte) in enumerate(verdicts[:5]):
+    for i, (sev, cls, titre, texte) in enumerate(verdicts[:3]):
         chip = ("<span class='chip'>Chantier n°1</span>"
                 if i == 0 and cls == "mauvais" else "")
-        v_html.append(f"<div class='vd'><span class='vd-t t-{cls}'>{titre}"
-                      f"</span>{chip}<span class='vd-x'>{texte}</span></div>")
-    panneau_verdict = ("<div class='panneau verdict'><h2>Le verdict"
-                       "</h2>" + "".join(v_html) + "</div>") if v_html else ""
-    n_mauvais = sum(1 for _, cls, _, _ in verdicts[:5] if cls == "mauvais")
+        v_html.append(
+            f"<details class='vd'><summary><span class='vd-t t-{cls}'>"
+            f"{titre}</span>{chip}</summary>"
+            f"<span class='vd-x'>{texte}</span></details>")
+    panneau_verdict = ("<div class='panneau verdict'><h2>Le verdict "
+                       "<span class='n'>· clique un titre pour le détail"
+                       "</span></h2>"
+                       + "".join(v_html) + "</div>") if v_html else ""
+    n_mauvais = sum(1 for _, cls, _, _ in verdicts[:3] if cls == "mauvais")
     tdot = "<span class='tdot'></span>" if n_mauvais else ""
 
     # Le briefing du jour — le mot du coach, en français -----------------
@@ -1528,11 +1578,13 @@ def rendu_html(rows, deaths, rank, agg, last_sync, campagne=None, demo=False,
         except (TypeError, ValueError):
             pass
         mot_panel = (
-            "<div class='panneau briefing'><h2>Le mot du coach</h2>"
+            "<div class='panneau briefing'>"
+            "<details class='plus'><summary><b>Le mot du coach</b> — "
+            f"session du {d_aff}</summary>"
             f"<p class='br' style='white-space:pre-line'>{mot['txt']}</p>"
-            f"<p class='note'>Rédigé pour ta session du {d_aff}"
-            + (" · exemple de démonstration" if demo
-               else f" · {mot.get('modele', 'IA')}") + ".</p></div>")
+            f"<p class='note'>"
+            + ("Exemple de démonstration" if demo
+               else mot.get('modele', 'IA')) + ".</p></details></div>")
 
     # Audit du protocole (pool auto-détecté) ---------------------------------
     recent20 = rows[-20:]
@@ -1816,7 +1868,20 @@ td .face, .cell-champ .face {{ width:26px; height:26px; border-radius:6px; }}
 .r-v {{ margin:3px 0 0; font-family:"JetBrains Mono",monospace; font-size:27px;
   font-weight:600; letter-spacing:-.02em; }}
 .r-s {{ margin:2px 0 0; color:var(--fog); font-size:11px; }}
-.vd {{ margin:0 0 18px; }}
+.vd {{ margin:0 0 12px; }}
+details.plus > summary {{ cursor:pointer; color:var(--fog);
+  font-size:13px; list-style:none; margin-top:8px; user-select:none; }}
+details.plus > summary::-webkit-details-marker {{ display:none; }}
+details.plus > summary::before {{ content:"▸ "; color:var(--gold); }}
+details.plus[open] > summary::before {{ content:"▾ "; }}
+details.plus > summary:hover {{ color:var(--bone); }}
+details.plus > summary b {{ color:var(--bone); font-family:"Space Grotesk",
+  system-ui,sans-serif; }}
+details.vd > summary {{ cursor:pointer; list-style:none;
+  user-select:none; }}
+details.vd > summary::-webkit-details-marker {{ display:none; }}
+details.vd > summary:hover .vd-t {{ filter:brightness(1.18); }}
+.vd .vd-x {{ display:block; margin-top:7px; }}
 .vd:last-child {{ margin-bottom:4px; }}
 .vd-t {{ display:inline-block; font-family:"Space Grotesk", system-ui,
   sans-serif; font-weight:700; font-size:18px; margin-right:10px; }}
@@ -1873,11 +1938,13 @@ footer {{ color:var(--fog); font-size:12.5px; margin-top:26px; }}
 </div>
 
 <section class="vue vue-on" id="vue-jour">
+{stats_jour(rows, agg, campagne, cib)}
+
+{panneau_rush(rank, campagne, agg)}
+
 {brief}
 
 {mot_panel}
-
-{panneau_rush(rank, campagne, agg)}
 
 {panneau_verdict}
 </section>
@@ -3598,6 +3665,7 @@ def coach(cfg, sync_min=5):
                 else:
                     if en_game:
                         definir_vue("dashboard")
+                        tick = -1   # partie finie → synchro immédiate
                     en_game = False
                     lobby_profils = {}
             time.sleep(3)
