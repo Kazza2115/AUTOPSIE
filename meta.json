@@ -1,0 +1,19 @@
+{
+  "patch": "26.24",
+  "maj": "9 décembre 2026 — dernier patch de la saison 2026 (la meta ne bougera plus avant le 6 janvier)",
+  "source": "NerfPlz tier lists 26.24 (ADC et jungle vérifiés) ; winrates croisés LoLalytics Émeraude+",
+  "note": "Noms au format API Riot. Fichier librement éditable : ajoute tes rôles (TOP, MID, SUPPORT) avec la même structure.",
+  "tiers": {
+    "ADC": {
+      "God": ["MissFortune", "Yasuo", "Smolder"],
+      "1": ["Jhin", "Jinx", "Caitlyn", "Sivir", "Xayah", "Hwei"],
+      "2": ["Kaisa", "Nilah", "Yunara", "Twitch", "Tristana", "Ashe", "Swain", "Zeri", "Velkoz", "Corki", "Vayne", "KogMaw", "Samira", "Draven", "Aphelios", "Ziggs", "Varus"],
+      "3": ["Ezreal", "Teemo", "Viktor", "Xerath", "Lux", "Lucian", "Kalista", "Mel", "AurelionSol", "Katarina", "Brand", "Heimerdinger", "Udyr"]
+    },
+    "JUNGLE": {
+      "God": ["Lillia", "Chogath", "Sion"],
+      "1": ["MonkeyKing", "Nocturne", "Viego", "Shyvana", "Belveth", "Zyra", "Naafiri", "Briar", "MasterYi", "Graves", "Kayn", "Sylas", "Warwick"],
+      "2": ["Kindred", "JarvanIV", "DrMundo", "Amumu", "Shaco", "LeeSin", "Vi", "Rammus", "Diana", "Ekko", "Zaahen", "Talon", "XinZhao", "Zac", "Khazix", "Teemo", "Elise", "Volibear", "Jax", "Sejuani", "Nunu"]
+    }
+  }
+}

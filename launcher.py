@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Lanceur Autopsie — la coquille stable qui devient Autopsie.exe.
+
+Rôle, dans l'ordre, à chaque double-clic :
+  1. Se mettre à jour : si update.json pointe vers une source (un dépôt
+     GitHub, par exemple), compare les versions et remplace autopsie.py
+     tout seul. L'exe, lui, ne change jamais.
+  2. Bootstrap : si autopsie.py manque à côté de l'exe, le télécharge.
+  3. Lancer tout : ouvre le dashboard s'il existe, puis démarre le mode
+     coach (pings, stop-loss, champ select). Tout argument passé à l'exe
+     est transmis tel quel (ex. : `Autopsie.exe --demo`).
+
+Compilé avec PyInstaller (--onefile), il EMBARQUE Python : une fois l'exe
+forgé, plus rien d'autre n'est nécessaire sur la machine.
+"""
+
+__version__ = "1.0"
+
+import json
+import os
+import runpy
+import sys
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+
+def base_dir() -> Path:
+    if getattr(sys, "frozen", False):          # lancé en .exe PyInstaller
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+BASE = base_dir()
+CERVEAU = BASE / "autopsie.py"
+UPDATE_FILE = BASE / "update.json"             # {"url": "https://…/main/"}
+
+
+def _get(url: str, binaire: bool = False):
+    with urllib.request.urlopen(url, timeout=12) as r:
+        data = r.read()
+        return data if binaire else data.decode("utf-8")
+
+
+def version_locale():
+    try:
+        for ligne in CERVEAU.read_text(encoding="utf-8",
+                                       errors="ignore").splitlines():
+            if ligne.startswith("__version__"):
+                return ligne.split('"')[1]
+    except Exception:
+        pass
+    return None
+
+
+def mettre_a_jour():
+    """Compare version.json distante et __version__ local ; remplace si neuf."""
+    if not UPDATE_FILE.exists():
+        return
+    try:
+        url = json.loads(UPDATE_FILE.read_text(encoding="utf-8")).get("url", "")
+        url = url.strip()
+        if not url:
+            return
+        if not url.endswith("/"):
+            url += "/"
+        distante = json.loads(_get(url + "version.json")).get("version")
+        locale = version_locale()
+        if not CERVEAU.exists():
+            print(f"Première installation — téléchargement du cerveau "
+                  f"(autopsie.py v{distante})…")
+        elif distante and distante != locale:
+            print(f"Mise à jour disponible : v{locale or '?'} → v{distante}…")
+        else:
+            return
+        code = _get(url + "autopsie.py", binaire=True)
+        tmp = BASE / "autopsie.py.new"
+        tmp.write_bytes(code)
+        os.replace(tmp, CERVEAU)
+        print("   installée.")
+    except Exception as e:
+        print(f"(mise à jour impossible pour l'instant : {e})")
+
+
+def main():
+    os.chdir(BASE)
+    args = sys.argv[1:]
+    mettre_a_jour()
+
+    if "--maj-seulement" in args:
+        print(f"Version en place : v{version_locale() or 'inconnue'}")
+        return
+
+    if not CERVEAU.exists():
+        print("autopsie.py est introuvable à côté du lanceur, et update.json "
+              "ne pointe vers aucune source.\nPlace autopsie.py dans ce "
+              "dossier, ou renseigne l'URL dans update.json.")
+        return
+
+    # « lance tout » : le dashboard d'abord s'il existe, puis le coach.
+    if not args:
+        tableau = BASE / "autopsie.html"
+        if tableau.exists():
+            webbrowser.open(tableau.as_uri())
+        args = ["--coach"]
+
+    sys.argv = ["autopsie.py"] + args
+    runpy.run_path(str(CERVEAU), run_name="__main__")
+
+
+if __name__ == "__main__":
+    code_sortie = 0
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except SystemExit as e:
+        code_sortie = e.code if isinstance(e.code, int) else 1
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        code_sortie = 1
+    if code_sortie:
+        try:
+            input("\nAppuie sur Entrée pour fermer…")
+        except Exception:
+            pass
+    sys.exit(code_sortie)

@@ -1,19 +1,15 @@
-# Python
+config.json
+autopsie.db
+python-embed/
+py-embed.zip
 __pycache__/
-*.py[cod]
-*.egg-info/
-dist/
+*.pdb
+champions.json
+tags.json
+autopsie.html
+conseil.html
+ingame.html
+dossier-coach.md
 build/
-.venv/
-.pytest_cache/
-
-# Données locales (jamais versionnées)
-data/
-out/
-assets/*.png
-*.sqlite3
-
-# Config personnelle (clé API, chemins locaux) — garder config.toml.example
-config.toml
-.env
-riot_api_key.txt
+dist/
+*.spec
