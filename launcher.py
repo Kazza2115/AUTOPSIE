@@ -16,7 +16,7 @@ Compilé avec PyInstaller (--onefile), il EMBARQUE Python : une fois l'exe
 forgé, plus rien d'autre n'est nécessaire sur la machine.
 """
 
-__version__ = "1.1"
+__version__ = "1.2"
 
 import json
 import os
@@ -25,6 +25,26 @@ import sys
 import urllib.request
 import webbrowser
 from pathlib import Path
+
+# --- Vital pour PyInstaller : l'exe fige la bibliothèque standard au moment
+# de la compilation, mais le cerveau (autopsie.py) est chargé à chaud — ses
+# imports sont invisibles à l'usine. On déclare donc ici TOUT ce que le
+# cerveau utilise (et quelques réserves pour l'avenir).
+import base64            # noqa: F401
+import csv               # noqa: F401  (réserve)
+import datetime          # noqa: F401
+import html              # noqa: F401  (réserve)
+import http.server       # noqa: F401
+import random            # noqa: F401
+import socketserver      # noqa: F401
+import sqlite3           # noqa: F401
+import ssl               # noqa: F401
+import statistics        # noqa: F401  (réserve)
+import subprocess        # noqa: F401
+import threading         # noqa: F401  (réserve)
+import time              # noqa: F401
+import urllib.error      # noqa: F401
+import urllib.parse      # noqa: F401
 
 
 def base_dir() -> Path:
