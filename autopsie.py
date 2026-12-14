@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.3.1"
+__version__ = "1.3.2"
 
 import base64
 import json
@@ -547,9 +547,23 @@ def pool_auto(rows):
     seuil_tit = max(4, len(recents) // 12)
     seuil_situ = max(3, len(recents) // 15)
     tit = {c for c, (n, w) in classement[:3] if n >= seuil_tit}
-    situ = {c for c, (n, w) in classement
-            if c not in tit and n >= seuil_situ and 100 * w / n >= 52}
-    return {"tit": tit, "situ": set(sorted(situ)[:2])}
+    # Piliers de carrière : un champion très joué sur TOUTE la base, encore
+    # présent dans les 40 dernières parties, reste titulaire même si les
+    # dernières semaines étaient à l'expérimentation. Sans ça, une phase
+    # Karthus/Annie suffit à faire déclarer la Jinx "hors pool" — absurde.
+    carriere = {}
+    for r in rows:
+        n, w = carriere.get(r["champion"], (0, 0))
+        carriere[r["champion"]] = (n + 1, w + r["win"])
+    presents = {r["champion"] for r in rows[-40:]}
+    for c, (n, w) in carriere.items():
+        if n >= 20 and 100 * w / n >= 48 and c in presents:
+            tit.add(c)
+    if len(tit) > 4:
+        tit = set(sorted(tit, key=lambda c: -carriere[c][0])[:4])
+    situ = [c for c, (n, w) in classement
+            if c not in tit and n >= seuil_situ and 100 * w / n >= 52]
+    return {"tit": tit, "situ": set(situ[:2])}
 
 
 def classer(champion, position, pool, role):
@@ -2323,7 +2337,8 @@ def rendu_conseil(pick, ennemis, bans, rows, demo=False, meta=None):
     stop = ""
     if pick:
         role = role_principal(rows)
-        proto = classer(pick, role, pool_auto(rows), role)
+        pool = pool_auto(rows)
+        proto = classer(pick, role, pool, role)
         badge = {"ok": ("Titulaire — bon pick", "ok"),
                  "situ": ("Situationnel — vérifie la compo", "ok"),
                  "off": ("HORS POOL — tu es sûr ?", "alerte")}[
@@ -2331,14 +2346,20 @@ def rendu_conseil(pick, ennemis, bans, rows, demo=False, meta=None):
         tm = tier_meta(meta, pick)
         tier_l = (f"<p class='tierp'>{tm[0]} du patch "
                   f"{meta.get('patch', '')} · {tm[1]}</p>" if tm else "")
+        pool_l = " · ".join(sorted(pool["tit"])) or "(base trop jeune)"
+        situ_l = (" — situationnels : " + ", ".join(sorted(pool["situ"]))
+                  if pool["situ"] else "")
         etat = (f"<p class='pick'>{pick}</p>{tier_l}"
-                f"<p class='{badge[1]}'>{badge[0]}</p>")
+                f"<p class='{badge[1]}'>{badge[0]}</p>"
+                f"<p class='note'>Titulaires détectés : {pool_l}{situ_l} · "
+                f"forçable dans config.json (&quot;pool&quot;)</p>")
         if proto == "off" and rush_cfg().get("actif"):
             n_pick = sum(1 for r in rows if r["champion"] == pick)
             stop = (f"<div class='stop'>🛑 <b>EN PLEIN RUSH</b> — {pick} est "
-                    f"hors protocole ({n_pick} partie(s) dans ta base). Les "
-                    f"découvertes vont en normal : repick tant que c'est "
-                    f"encore possible, sinon jeu safe maximum.</div>")
+                    f"hors protocole ({n_pick} partie(s) dans ta base). "
+                    f"Repick vers {pool_l} tant que c'est encore possible, "
+                    f"sinon jeu safe maximum. Les découvertes vont en "
+                    f"normal.</div>")
         lien = (f"<p class='note'><a href='https://op.gg/champions/"
                 f"{pick.lower()}/build' target='_blank'>Build et counters "
                 f"du patch (op.gg) →</a></p>")
@@ -2394,11 +2415,14 @@ a {{ color:var(--teal); }}
 {stop}
 {etat}
 <div class="colonnes">
-  <div><h2>Ça passe pour toi</h2>
+  <div><h2>Adversaires qui te réussissent</h2>
     {liste(forces, "Pas encore assez de données — joue, la base grandit.")}</div>
-  <div><h2>Méfiance</h2>
+  <div><h2>Adversaires qui te punissent</h2>
     {liste(risques, "Aucun matchup rouge connu avec ce pick.")}</div>
 </div>
+<p class="note">Ces deux colonnes parlent des champions <b>en face</b> (tes
+winrates contre eux quand tu joues ce pick) — ce ne sont pas des
+suggestions de pick.</p>
 {face}{nem_html}{bans_html}{lien}
 <p class="note">Lecture seule du client (LCU) · plus ta base de parties est
 profonde (<span class="mono">--deep</span>), plus ces chiffres sont fiables.
@@ -3329,15 +3353,23 @@ def main():
             premiere = conn0.execute(
                 "SELECT COUNT(*) FROM matches").fetchone()[0] == 0
             sync(conn0, cfg)
-            if premiere:
-                print("\nPremière installation — je remonte ton historique "
-                      "tout seul (~250 parties, 6 à 8 minutes, une seule "
-                      "fois). Va boire un café, le dashboard s'ouvrira "
-                      "quand tout est prêt…")
+            n_base = conn0.execute(
+                "SELECT COUNT(*) FROM matches").fetchone()[0]
+            if premiere or (n_base < 150
+                            and not meta_get(conn0, "backfill_ok")):
+                print("\n" + ("Première installation — je remonte ton "
+                              "historique tout seul" if premiere else
+                              f"Base incomplète ({n_base} parties en mémoire)"
+                              f" — je finis de remonter ton historique") +
+                      " (~250 parties, quelques minutes, une seule fois). "
+                      "Va boire un café, le dashboard s'ouvrira quand tout "
+                      "est prêt…")
                 try:
                     deep_sync(conn0, cfg, 250)
+                    meta_set(conn0, "backfill_ok", 1)
                 except Exception as e:
-                    print(f"   (historique partiel : {e})")
+                    print(f"   (historique partiel : {e} — je reprendrai "
+                          f"là où j'en étais au prochain lancement)")
             out0 = regen(conn0)
             if premiere:
                 webbrowser.open(out0.as_uri())
