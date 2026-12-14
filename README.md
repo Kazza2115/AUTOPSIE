@@ -11,7 +11,9 @@ après chaque session.
 1. **[Télécharger la dernière version](../../releases/latest)** → `autopsie.zip`
 2. Dézipper n'importe où, double-cliquer **`Autopsie.exe`**
    *(SmartScreen : « Informations complémentaires → Exécuter quand même » — exe perso non signé, une seule fois)*
-3. Répondre à l'entretien du coach et coller **ta propre clé Riot**
+3. Une **page d'accueil s'ouvre dans ton navigateur** : ton Riot ID,
+   **ta propre clé Riot**, et ton plan en un clic. Ensuite l'appli remonte
+   ton historique toute seule et ouvre ton dashboard. Clé
    (gratuite sur [developer.riotgames.com](https://developer.riotgames.com)).
    **Conseil : demande la « Personal API Key »** (*Register Product →
    Personal API Key*) — elle n'expire **jamais**. La clé de dev par défaut

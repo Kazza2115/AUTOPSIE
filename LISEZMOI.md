@@ -1,4 +1,4 @@
-# AUTOPSIE V1.2 — le coach qui parle
+# AUTOPSIE V1.3 — le coach qui parle
 
 > **Format « tracker de campagne » (0.9)** : page entièrement restructurée
 > façon esport dashboard — topbar avec rang coloré aux couleurs LoL et
@@ -24,7 +24,11 @@ personnels, lus en direct dans le client LoL).
 ## Installation — comme toutes les applis
 
 1. **Dézippe le dossier** où tu veux (ex. `Documents\Autopsie`).
-2. **Double-clique `Autopsie.exe`.** C'est tout.
+2. **Double-clique `Autopsie.exe`.** C'est tout — littéralement :
+   une **page d'accueil s'ouvre dans ton navigateur** (Riot ID, clé,
+   plan de campagne en un clic « standard »), puis l'appli **remonte ton
+   historique toute seule** (~250 parties, 6-8 min, une seule fois) et
+   ouvre ton dashboard. Zéro commande, zéro fenêtre noire à lire.
    - Windows SmartScreen va râler (exe perso, non signé — normal) :
      *Informations complémentaires → Exécuter quand même*. Une seule fois.
    - **Premier lancement** : l'exe installe tout seul son moteur (le Python
@@ -257,5 +261,5 @@ du patch, éditable) · `autopsie.html` / `conseil.html` / `ingame.html` /
 `dossier-coach.md` (générés) · `config.json` (ton ID + tes clés — ne le
 partage pas) · `champions.json` (cache Riot Data Dragon).
 
-V1.2 — reste du GDD (clips vidéo, verdict par mort) à construire
+V1.3 — reste du GDD (clips vidéo, verdict par mort) à construire
 par-dessus. Non affilié à Riot Games.

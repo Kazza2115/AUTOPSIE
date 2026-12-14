@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.2.1"
+__version__ = "1.3.0"
 
 import base64
 import json
@@ -139,24 +139,227 @@ def load_config(reset_key: bool = False) -> dict:
     cfg = {}
     if CONFIG_PATH.exists():
         cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-    if "riot_id" not in cfg:
-        print("— Première configuration —")
-        rid = ""
-        while "#" not in rid:
-            rid = input("Riot ID (Nom#TAG, ex. LaPeace#EUW) : ").strip()
-            if "#" not in rid:
-                print("   Il manque le #TAG (visible dans le client, "
-                      "sous ton nom).")
-        cfg["riot_id"], cfg["tag_line"] = rid.split("#", 1)
-    if reset_key or not cfg.get("api_key"):
-        print("Clé API Riot — gratuite sur https://developer.riotgames.com")
-        print("   Conseil : demande la « PERSONAL API KEY » (Register Product")
-        print("   → Personal API Key) : elle n'expire JAMAIS. La clé de")
-        print("   développement par défaut, elle, meurt toutes les 24 h.")
-        cfg["api_key"] = input("Clé (RGAPI-…) : ").strip()
+    besoin_id = "riot_id" not in cfg
+    besoin_cle = reset_key or not cfg.get("api_key")
+    besoin_plan = "objectif" not in cfg
+    if besoin_id or besoin_cle or besoin_plan:
+        fait = False
+        try:
+            fait = accueil_web(cfg, besoin_id, besoin_cle, besoin_plan)
+        except Exception as e:
+            print(f"(accueil navigateur indisponible : {e})")
+        if not fait:                      # repli console
+            if besoin_id:
+                print("— Première configuration —")
+                rid = ""
+                while "#" not in rid:
+                    rid = input("Riot ID (Nom#TAG, ex. LaPeace#EUW) : ").strip()
+                    if "#" not in rid:
+                        print("   Il manque le #TAG (visible dans le client, "
+                              "sous ton nom).")
+                cfg["riot_id"], cfg["tag_line"] = rid.split("#", 1)
+            if besoin_cle:
+                print("Clé API Riot — gratuite sur https://developer.riotgames.com")
+                print("   Conseil : demande la « PERSONAL API KEY » (Register")
+                print("   Product → Personal API Key) : elle n'expire JAMAIS.")
+                cfg["api_key"] = input("Clé (RGAPI-…) : ").strip()
     cfg.setdefault("count", 40)
     CONFIG_PATH.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
     return cfg
+
+
+def accueil_web(cfg, besoin_id=True, besoin_cle=True, besoin_plan=True):
+    """L'accueil DANS l'appli : une page locale aux couleurs d'Autopsie
+    s'ouvre dans le navigateur, le joueur remplit, tout s'enchaîne.
+    Rend True si le formulaire a été soumis, False -> repli console."""
+    import http.server
+    import socketserver
+
+    def sec(visible, html):
+        return html if visible else ""
+
+    opts = "".join(
+        f"<option value='{t}'>{TIERS_FR[t]}</option>"
+        for t in TIERS[:9] if t != "IRON")
+    bloc_id = sec(besoin_id, """
+  <label>Ton Riot ID <span class='n'>(Nom#TAG — visible dans le client)</span>
+    <input name='riot' placeholder='Diddy BodyGuard#OIL' required
+           pattern='[^#]+#.+'>
+  </label>""")
+    bloc_cle = sec(besoin_cle, """
+  <label>Ta clé API Riot
+    <input name='cle' placeholder='RGAPI-…' required autocomplete='off'>
+  </label>
+  <p class='n'>Gratuite sur <a href='https://developer.riotgames.com'
+  target='_blank'>developer.riotgames.com</a> — le bon réflexe :
+  <b>Register Product → Personal API Key</b>, elle n'expire jamais
+  (la clé de développement meurt toutes les 24 h).</p>""")
+    bloc_plan = sec(besoin_plan, """
+  <p class='titre2'>Ta campagne</p>
+  <label class='radio'><input type='radio' name='plan' value='standard'
+    checked onchange="perso.style.display='none'">
+    <b>Plan standard</b> — viser le palier au-dessus · 6 parties/j en
+    semaine, 10 le week-end · couvre-feu 20:30</label>
+  <label class='radio'><input type='radio' name='plan' value='perso'
+    onchange="perso.style.display='block'">
+    <b>Personnaliser</b></label>
+  <div id='perso' style='display:none'>
+    <label>Objectif
+      <select name='objtype'>
+        <option value='1'>Atteindre un palier</option>
+        <option value='2'>Battre mon record de la saison</option>
+        <option value='3'>Discipline (sans course aux LP)</option>
+      </select></label>
+    <label>Palier visé <span class='n'>(si « atteindre un palier »)</span>
+      <select name='palier'><option value=''>Le palier au-dessus de mon
+      rang</option>__OPTS__</select></label>
+    <label>Date limite <input type='date' name='fin' value='__FIN__'></label>
+    <div class='deux'>
+      <label>Parties max / jour de semaine
+        <input type='number' name='bs' value='6' min='1' max='30'></label>
+      <label>Parties max / jour de week-end
+        <input type='number' name='bw' value='10' min='1' max='30'></label>
+    </div>
+    <label>Couvre-feu <input type='time' name='cf' value='20:30'></label>
+    <label>Mot d'ordre <span class='n'>(affiché en tête, optionnel)</span>
+      <input name='mot' placeholder='Jinx > Karthus · zéro découverte'></label>
+  </div>""").replace("__OPTS__", opts).replace("__FIN__", str(FIN_DE_SAISON))
+
+    PAGE = ("""<!doctype html><html lang='fr'><head><meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>Bienvenue — Autopsie</title><style>
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap');
+:root{--abyss:#131322;--panel:#1a1a2e;--line:#2b2b4a;--bone:#f0eef8;
+--fog:#8d8aa8;--gold:#8b7bff;--teal:#3ddfa8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--abyss);color:var(--bone);
+font:15px/1.6 Inter,system-ui,sans-serif;padding:34px 18px 60px}
+main{max-width:560px;margin:0 auto}
+h1{font-family:'Space Grotesk',system-ui;font-weight:700;font-size:30px;
+margin:0 0 4px;letter-spacing:.04em}
+h1 b{color:var(--gold)}
+.sous{color:var(--fog);margin:0 0 22px}
+form{background:var(--panel);border:1px solid var(--line);
+border-radius:14px;padding:22px}
+label{display:block;margin:0 0 14px;font-weight:600;font-size:13.5px}
+input,select{display:block;width:100%;margin-top:6px;padding:11px 13px;
+background:#131322;border:1px solid var(--line);border-radius:9px;
+color:var(--bone);font:14px 'JetBrains Mono',Inter,monospace}
+input:focus,select:focus{outline:2px solid var(--gold);border-color:var(--gold)}
+.n{color:var(--fog);font-weight:400;font-size:12.5px}
+p.n{margin:-6px 0 16px;line-height:1.55}
+a{color:var(--gold)}
+.titre2{font:700 11px 'Space Grotesk',system-ui;text-transform:uppercase;
+letter-spacing:.2em;color:var(--fog);margin:22px 0 10px}
+.radio{font-weight:400;display:flex;gap:10px;align-items:flex-start;
+background:#131322;border:1px solid var(--line);border-radius:9px;
+padding:11px 13px;cursor:pointer}
+.radio input{width:auto;margin:3px 0 0}
+.deux{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+button{width:100%;margin-top:8px;padding:14px;border:none;border-radius:10px;
+background:var(--gold);color:#12101f;font:700 16px 'Space Grotesk',system-ui;
+cursor:pointer;letter-spacing:.03em}
+button:hover{filter:brightness(1.1)}
+</style></head><body><main>
+<h1>AUTOPSIE<b>.</b></h1>
+<p class='sous'>Ton coach de campagne. Trente secondes et on ne se quitte plus.</p>
+<form method='POST' action='/'>"""
+            + bloc_id + bloc_cle + bloc_plan +
+            """<button type='submit'>C'est parti 🏁</button>
+</form>
+<p class='n' style='margin-top:14px'>Tout reste sur ton PC : la clé ne vit
+que dans config.json, à côté de l'exe.</p>
+</main></body></html>""")
+
+    MERCI = """<!doctype html><html lang='fr'><head><meta charset='utf-8'>
+<title>Autopsie — c'est noté</title><style>
+body{margin:0;background:#131322;color:#f0eef8;display:grid;
+place-items:center;height:100vh;font:17px/1.7 system-ui;text-align:center}
+b{color:#8b7bff}</style></head><body><div>
+<p style='font-size:42px;margin:0'>🏁</p>
+<p><b>C'est noté.</b> L'installation continue toute seule —<br>
+la première fois, je remonte ton historique (6-8 min),<br>
+puis ton dashboard s'ouvrira ici même.</p>
+<p style='color:#8d8aa8;font-size:13.5px'>Tu peux fermer cet onglet.</p>
+</div></body></html>"""
+
+    reponses, fini = {}, {"ok": False}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(PAGE.encode("utf-8"))
+
+        def do_POST(self):
+            lg = int(self.headers.get("Content-Length", 0))
+            brut = self.rfile.read(lg).decode("utf-8")
+            for k, v in urllib.parse.parse_qs(brut).items():
+                reponses[k] = v[0]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(MERCI.encode("utf-8"))
+            fini["ok"] = True
+
+        def log_message(self, *a):
+            pass
+
+    socketserver.TCPServer.allow_reuse_address = True
+    srv = socketserver.TCPServer(("127.0.0.1", 0), H)
+    port = srv.server_address[1]
+    srv.timeout = 1
+    print(f"Accueil Autopsie ouvert dans ton navigateur "
+          f"(http://127.0.0.1:{port}) — je t'attends…")
+    webbrowser.open(f"http://127.0.0.1:{port}/")
+    try:
+        for _ in range(600):                 # 10 minutes max
+            srv.handle_request()
+            if fini["ok"]:
+                break
+    finally:
+        srv.server_close()
+    if not fini["ok"]:
+        return False
+
+    if besoin_id and "#" in reponses.get("riot", ""):
+        cfg["riot_id"], cfg["tag_line"] = reponses["riot"].strip().split("#", 1)
+    if besoin_cle and reponses.get("cle"):
+        cfg["api_key"] = reponses["cle"].strip()
+    if besoin_plan:
+        if reponses.get("plan", "standard") == "perso":
+            typ = {"1": "palier", "2": "record",
+                   "3": "discipline"}.get(reponses.get("objtype", "1"),
+                                          "palier")
+            palier = reponses.get("palier", "")
+            palier = palier if palier in TIERS else ""
+            fin = reponses.get("fin", "") or str(FIN_DE_SAISON)
+            try:
+                date.fromisoformat(fin)
+            except ValueError:
+                fin = str(FIN_DE_SAISON)
+
+            def _n(cle_, defaut):
+                try:
+                    return max(1, int(reponses.get(cle_, "")))
+                except ValueError:
+                    return defaut
+            bs, bw = _n("bs", 6), _n("bw", 10)
+            cf = reponses.get("cf", "20:30") or "20:30"
+            mot = reponses.get("mot", "").strip()
+        else:
+            typ, palier, fin = "palier", "", str(FIN_DE_SAISON)
+            bs, bw, cf, mot = 6, 10, "20:30", ""
+        cfg["objectif"] = {"type": typ}
+        cfg["rush"] = {"actif": typ != "discipline", "type": typ,
+                       "objectif": palier, "fin": fin,
+                       "budget_semaine": bs, "budget_weekend": bw,
+                       "couvre_feu": cf, "mot_d_ordre": mot,
+                       "fenetres_semaine": RUSH_DEFAUT["fenetres_semaine"],
+                       "fenetres_weekend": RUSH_DEFAUT["fenetres_weekend"]}
+    print("Accueil terminé — c'est noté.")
+    return True
 
 
 PALIERS_SAISIE = {
@@ -175,38 +378,52 @@ def entretien(cfg, force=False):
     if cfg.get("objectif") and not force:
         return cfg
     print("\n— L'entretien du coach —")
-    print("Trente secondes : dis-moi ta campagne, je me construis autour.")
-    print("  1. Atteindre un palier (course aux LP, plan chiffré jour par jour)")
-    print("  2. Battre ton record de la saison")
-    print("  3. Discipline : progresser proprement, sans course aux LP")
-    choix = input("Ton objectif [1] : ").strip() or "1"
-    typ = {"1": "palier", "2": "record", "3": "discipline"}.get(choix, "palier")
-    palier = ""
-    if typ == "palier":
-        saisie = input("Quel palier ? (ex. diamant — Entrée = le palier "
-                       "au-dessus de ton rang) : ").strip().lower()
-        palier = PALIERS_SAISIE.get(saisie, "")
-        if saisie and not palier:
-            print("   (pas reconnu — je viserai le palier au-dessus de ton rang)")
-    fin = ""
-    if typ != "discipline":
-        fin = input(f"Date limite ? (AAAA-MM-JJ — Entrée = fin de saison, "
-                    f"{FIN_DE_SAISON}) : ").strip()
-        try:
-            date.fromisoformat(fin)
-        except ValueError:
-            fin = str(FIN_DE_SAISON)
+    express = False
+    if not force:
+        rep = input("ENTRÉE = plan standard (viser le palier au-dessus · "
+                    "6 parties/j en semaine, 10 le week-end · couvre-feu "
+                    "20:30)  ·  P = personnaliser : ").strip().lower()
+        express = rep != "p"
+    if express:
+        typ, palier, fin = "palier", "", str(FIN_DE_SAISON)
+        bs, bw, cf, mot = 6, 10, "20:30", ""
+        print("Plan standard noté — modifiable quand tu veux : --objectif")
+    else:
+        print("Trente secondes : dis-moi ta campagne, je me construis autour.")
+        print("  1. Atteindre un palier (course aux LP, plan chiffré jour par jour)")
+        print("  2. Battre ton record de la saison")
+        print("  3. Discipline : progresser proprement, sans course aux LP")
+        choix = input("Ton objectif [1] : ").strip() or "1"
+        typ = {"1": "palier", "2": "record",
+               "3": "discipline"}.get(choix, "palier")
+        palier = ""
+        if typ == "palier":
+            saisie = input("Quel palier ? (ex. diamant — Entrée = le palier "
+                           "au-dessus de ton rang) : ").strip().lower()
+            palier = PALIERS_SAISIE.get(saisie, "")
+            if saisie and not palier:
+                print("   (pas reconnu — je viserai le palier au-dessus "
+                      "de ton rang)")
+        fin = ""
+        if typ != "discipline":
+            fin = input(f"Date limite ? (AAAA-MM-JJ — Entrée = fin de "
+                        f"saison, {FIN_DE_SAISON}) : ").strip()
+            try:
+                date.fromisoformat(fin)
+            except ValueError:
+                fin = str(FIN_DE_SAISON)
 
-    def _nombre(txt, defaut):
-        try:
-            return max(1, int(input(txt).strip()))
-        except ValueError:
-            return defaut
-    bs = _nombre("Parties max, un jour de semaine ? [6] : ", 6)
-    bw = _nombre("Parties max, un jour de week-end ? [10] : ", 10)
-    cf = (input("Couvre-feu — après, on ne lance plus ? [20:30] : ").strip()
-          or "20:30")
-    mot = input("Un mot d'ordre, affiché en tête ? (Entrée = aucun) : ").strip()
+        def _nombre(txt, defaut):
+            try:
+                return max(1, int(input(txt).strip()))
+            except ValueError:
+                return defaut
+        bs = _nombre("Parties max, un jour de semaine ? [6] : ", 6)
+        bw = _nombre("Parties max, un jour de week-end ? [10] : ", 10)
+        cf = (input("Couvre-feu — après, on ne lance plus ? [20:30] : ")
+              .strip() or "20:30")
+        mot = input("Un mot d'ordre, affiché en tête ? (Entrée = aucun) : "
+                    ).strip()
     cfg["objectif"] = {"type": typ}
     cfg["rush"] = {"actif": typ != "discipline", "type": typ,
                    "objectif": palier, "fin": fin or str(FIN_DE_SAISON),
@@ -3100,8 +3317,21 @@ def main():
         mins = int(args[i + 1]) if i + 1 < len(args) and args[i + 1].isdigit() else 5
         conn0 = db_connect()
         try:
+            premiere = conn0.execute(
+                "SELECT COUNT(*) FROM matches").fetchone()[0] == 0
             sync(conn0, cfg)
-            regen(conn0)
+            if premiere:
+                print("\nPremière installation — je remonte ton historique "
+                      "tout seul (~250 parties, 6 à 8 minutes, une seule "
+                      "fois). Va boire un café, le dashboard s'ouvrira "
+                      "quand tout est prêt…")
+                try:
+                    deep_sync(conn0, cfg, 250)
+                except Exception as e:
+                    print(f"   (historique partiel : {e})")
+            out0 = regen(conn0)
+            if premiere:
+                webbrowser.open(out0.as_uri())
         except ApiKeyError as e:
             print(f"\n[!] {e}")
             sys.exit(1)
