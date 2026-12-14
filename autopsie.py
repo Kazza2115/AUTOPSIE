@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 
 import base64
 import json
@@ -149,7 +149,10 @@ def load_config(reset_key: bool = False) -> dict:
                       "sous ton nom).")
         cfg["riot_id"], cfg["tag_line"] = rid.split("#", 1)
     if reset_key or not cfg.get("api_key"):
-        print("Clé API Riot (gratuite sur https://developer.riotgames.com — expire en 24 h)")
+        print("Clé API Riot — gratuite sur https://developer.riotgames.com")
+        print("   Conseil : demande la « PERSONAL API KEY » (Register Product")
+        print("   → Personal API Key) : elle n'expire JAMAIS. La clé de")
+        print("   développement par défaut, elle, meurt toutes les 24 h.")
         cfg["api_key"] = input("Clé (RGAPI-…) : ").strip()
     cfg.setdefault("count", 40)
     CONFIG_PATH.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -237,7 +240,9 @@ def riot_get(url: str, key: str):
             if e.code in (401, 403):
                 raise ApiKeyError(
                     "Clé API refusée ou expirée. Régénère-la sur "
-                    "developer.riotgames.com puis relance avec --reset-key."
+                    "developer.riotgames.com puis relance avec --reset-key — "
+                    "ou mieux : demande-y la Personal API Key (Register "
+                    "Product), qui n'expire jamais."
                 )
             if e.code == 404:
                 return None

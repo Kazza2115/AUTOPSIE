@@ -12,7 +12,10 @@ après chaque session.
 2. Dézipper n'importe où, double-cliquer **`Autopsie.exe`**
    *(SmartScreen : « Informations complémentaires → Exécuter quand même » — exe perso non signé, une seule fois)*
 3. Répondre à l'entretien du coach et coller **ta propre clé Riot**
-   (gratuite sur [developer.riotgames.com](https://developer.riotgames.com) — elle expire toutes les 24 h, `--reset-key` pour la renouveler)
+   (gratuite sur [developer.riotgames.com](https://developer.riotgames.com)).
+   **Conseil : demande la « Personal API Key »** (*Register Product →
+   Personal API Key*) — elle n'expire **jamais**. La clé de dev par défaut
+   meurt toutes les 24 h (`--reset-key` pour la renouveler).
 
 L'appli s'auto-installe (Python embarqué officiel), détecte ton pool, adapte
 ses cibles à ton rôle et ton rang, et **se met à jour toute seule** à chaque

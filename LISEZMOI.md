@@ -31,8 +31,11 @@ personnels, lus en direct dans le client LoL).
      embarqué officiel de python.org, ~11 Mo, dans `python-embed\`) — une
      seule fois, sans admin, sans rien toucher à ton système. Puis il
      demande ton Riot ID et ta **clé API Riot** (gratuite sur
-     https://developer.riotgames.com — elle expire toutes les 24 h,
-     "Regenerate" puis relance avec `--reset-key`).
+     https://developer.riotgames.com). **Le bon réflexe : demande la
+     « Personal API Key »** (*Register Product → Personal API Key*,
+     approbation quasi immédiate) — elle n'expire JAMAIS. La clé de
+     développement par défaut meurt toutes les 24 h (`--reset-key`
+     pour la renouveler si tu restes dessus).
 3. À partir de là, **double-clic = tout** : vérification des mises à jour,
    synchro de tes parties, ouverture du dashboard, démarrage du coach.
    (Raccourci dans `shell:startup` pour qu'il se lance avec Windows.)
@@ -235,8 +238,9 @@ Autopsie.exe --watch 10      synchro seule, sans pings
 - Notifications toast = Windows (ailleurs : affichage console).
 - Les counters *globaux* du patch n'ont pas d'API publique : l'assistant
   affiche **tes** matchups (plus utiles à ton niveau) + un lien op.gg.
-- La clé de développement Riot expire en 24 h — c'est la corvée du système ;
-  le coach te prévient quand elle meurt.
+- La clé de DÉVELOPPEMENT Riot expire en 24 h — mais la **Personal API
+  Key** (même site, Register Product) n'expire jamais : prends-la et la
+  corvée disparaît. Le coach prévient quand une clé meurt.
 - Le coach s'auto-calibre : pool détecté depuis tes parties, cibles selon
   ton rôle principal et ton rang. Pour forcer la main : `"pool": [...]` et
   `"pool_situationnels": [...]` dans `config.json`.
