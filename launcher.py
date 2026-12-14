@@ -16,7 +16,7 @@ Compilé avec PyInstaller (--onefile), il EMBARQUE Python : une fois l'exe
 forgé, plus rien d'autre n'est nécessaire sur la machine.
 """
 
-__version__ = "1.0"
+__version__ = "1.1"
 
 import json
 import os
@@ -36,6 +36,7 @@ def base_dir() -> Path:
 BASE = base_dir()
 CERVEAU = BASE / "autopsie.py"
 UPDATE_FILE = BASE / "update.json"             # {"url": "https://…/main/"}
+URL_DEFAUT = "https://raw.githubusercontent.com/Kazza2115/autopsie/main/"
 
 
 def _get(url: str, binaire: bool = False):
@@ -57,13 +58,12 @@ def version_locale():
 
 def mettre_a_jour():
     """Compare version.json distante et __version__ local ; remplace si neuf."""
-    if not UPDATE_FILE.exists():
-        return
     try:
-        url = json.loads(UPDATE_FILE.read_text(encoding="utf-8")).get("url", "")
-        url = url.strip()
-        if not url:
-            return
+        url = ""
+        if UPDATE_FILE.exists():
+            url = json.loads(
+                UPDATE_FILE.read_text(encoding="utf-8")).get("url", "")
+        url = (url or "").strip() or URL_DEFAUT   # l'exe seul se débrouille
         if not url.endswith("/"):
             url += "/"
         distante = json.loads(_get(url + "version.json")).get("version")
@@ -79,6 +79,15 @@ def mettre_a_jour():
         tmp = BASE / "autopsie.py.new"
         tmp.write_bytes(code)
         os.replace(tmp, CERVEAU)
+        if not UPDATE_FILE.exists():               # l'install se documente
+            UPDATE_FILE.write_text(json.dumps({"url": url}),
+                                   encoding="utf-8")
+        meta_p = BASE / "meta.json"                # la meta du patch aussi
+        if not meta_p.exists():
+            try:
+                meta_p.write_bytes(_get(url + "meta.json", binaire=True))
+            except Exception:
+                pass
         print("   installée.")
     except Exception as e:
         print(f"(mise à jour impossible pour l'instant : {e})")
