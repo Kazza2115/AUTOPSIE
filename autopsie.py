@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.4.0"
+__version__ = "1.4.1"
 
 import base64
 import json
@@ -2503,19 +2503,32 @@ def rendu_conseil(pick, ennemis, bans, rows, demo=False, meta=None):
     face = ""
     if ennemis:
         tous = {o: (n, wr) for o, n, wr in matchups(rows, mini=1)}
-        lignes = []
+        cartes_e = []
         for e in ennemis:
             tm = tier_meta(meta, e)
-            tt = (f" <span class='n'>· {tm[0]}</span>" if tm else "")
+            tchip = f"<span class='lc-tier'>{tm[0]}</span>" if tm else ""
             if e in tous:
                 n, wr = tous[e]
-                lignes.append(f"<p class='mu'><b>{e}</b>{tt} — ton bilan : "
-                              f"<span class='mono'>{wr}%</span> "
-                              f"<span class='n'>sur {n}</span></p>")
+                cw = (C["teal"] if wr >= 55 else
+                      C["blood"] if wr <= 45 else C["bone"])
+                bil = (f"<span style='color:{cw};font-weight:600'>toi : "
+                       f"{wr} %</span> <span class='lc-s'>sur {n} "
+                       f"partie(s)</span>")
             else:
-                lignes.append(f"<p class='mu'><b>{e}</b>{tt} — jamais "
-                              f"affronté (dans ta base)</p>")
-        face = "<h2>En face, déjà visibles</h2>" + "".join(lignes)
+                bil = "<span class='lc-s'>jamais affronté (dans ta base)</span>"
+            art = (f"https://ddragon.leagueoflegends.com/cdn/img/champion/"
+                   f"loading/{e}_0.jpg")
+            cartes_e.append(
+                f"<div class='lc'>"
+                f"<img src='{art}' alt='' loading='lazy' "
+                f"onerror=\"this.style.visibility='hidden'\">"
+                f"<div class='lc-voile'></div>{tchip}"
+                f"<div class='lc-bas'><div class='lc-ch'>{e}</div>"
+                f"<div class='lc-r'>{bil}</div></div></div>")
+        face = ("<div class='panneau' style='margin-top:16px'>"
+                "<h2>En face, déjà visibles</h2>"
+                "<div class='mur-lobby'>" + "".join(cartes_e)
+                + "</div></div>")
 
     stop = ""
     if pick:
@@ -2559,57 +2572,112 @@ def rendu_conseil(pick, ennemis, bans, rows, demo=False, meta=None):
     bandeau = ("<div class='demo'>Aperçu de démonstration — en vrai, cette "
                "page se met à jour toute seule pendant ta champ select.</div>"
                if demo else "")
+    hero_img = ""
+    if pick:
+        hero_img = ("<img class=\"fond\" src=\"https://ddragon."
+                    "leagueoflegends.com/cdn/img/champion/splash/"
+                    f"{pick}_0.jpg\" alt=\"\" "
+                    "onerror=\"this.style.visibility='hidden'\">")
+    draft = nem_html + bans_html + lien
+    draft_p = (f"<div class='panneau' style='margin-top:16px'>{draft}</div>"
+               if draft else "")
     return f"""<!doctype html>
 <html lang="fr"><head><meta charset="utf-8">{refresh}
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Champ select — Autopsie</title>
 <style>
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap');
 :root {{ --abyss:{C['abyss']}; --panel:{C['panel']}; --line:{C['line']};
   --bone:{C['bone']}; --fog:{C['fog']}; --gold:{C['gold']}; --teal:{C['teal']};
   --blood:{C['blood']}; }}
+* {{ box-sizing:border-box; }}
 body {{ margin:0; background:var(--abyss); color:var(--bone);
-  font:15px/1.5 system-ui, sans-serif; padding:22px 18px; }}
-main {{ max-width:560px; margin:0 auto; }}
-h1 {{ font-family:"Space Grotesk", system-ui, sans-serif; font-weight:700;
-  font-size:23px; margin:0 0 4px; }}
-h1 b {{ color:var(--gold); font-weight:500; }}
-h2 {{ font:700 11px system-ui, sans-serif; text-transform:uppercase;
-  letter-spacing:.18em; margin:18px 0 6px; color:var(--fog); }}
+  font:14.5px/1.5 Inter, system-ui, sans-serif; padding:18px 20px 50px; }}
+main {{ max-width:1240px; margin:0 auto; }}
+.topbar {{ display:flex; align-items:center; gap:16px; margin-bottom:14px; }}
+.brand {{ font:700 15px "Space Grotesk",system-ui,sans-serif;
+  letter-spacing:.06em; }}
+.brand b {{ color:var(--gold); }}
+.t-etat {{ color:var(--gold); font:600 11px Inter,sans-serif;
+  text-transform:uppercase; letter-spacing:.16em; }}
+.t-temps {{ margin-left:auto; font-family:"JetBrains Mono",monospace;
+  color:var(--fog); font-size:13px; }}
+.hero {{ position:relative; border-radius:14px; overflow:hidden;
+  border:1px solid var(--line); min-height:190px; margin-bottom:16px;
+  background:var(--panel); display:flex; align-items:flex-end; }}
+.hero img.fond {{ position:absolute; inset:0; width:100%; height:100%;
+  object-fit:cover; object-position:center 18%; }}
+.hero .voile {{ position:absolute; inset:0; background:
+  linear-gradient(90deg, rgba(19,19,34,.94) 16%, rgba(19,19,34,.42) 55%,
+  rgba(19,19,34,.18)),
+  linear-gradient(0deg, rgba(19,19,34,.96), rgba(19,19,34,0) 62%); }}
+.hero-in {{ position:relative; padding:16px 22px; }}
+h2 {{ font:700 11px Inter,sans-serif; text-transform:uppercase;
+  letter-spacing:.18em; margin:0 0 10px; color:var(--fog); }}
 .mono {{ font-family:"JetBrains Mono", Consolas, monospace; }}
-.pick {{ font-family:"JetBrains Mono", Consolas, monospace; font-size:30px;
-  color:var(--gold); margin:10px 0 2px; }}
-.mu {{ margin:4px 0; }} .n {{ color:var(--fog); font-size:12.5px; }}
-.ok {{ color:var(--teal); margin:2px 0; }}
-.alerte {{ color:var(--blood); margin:2px 0; font-weight:600; }}
-.note {{ color:var(--fog); margin:8px 0; font-size:13.5px; }}
+.pick {{ font-family:"Space Grotesk", system-ui, sans-serif; font-weight:700;
+  font-size:34px; margin:4px 0 2px; letter-spacing:-.01em; }}
+.mu {{ margin:5px 0; font-size:14px; }}
+.n {{ color:var(--fog); font-size:12px; }}
+.ok {{ color:var(--teal); margin:2px 0; font-weight:600; }}
+.alerte {{ color:var(--blood); margin:2px 0; font-weight:700; }}
+.note {{ color:var(--fog); margin:10px 0 0; font-size:12.5px; }}
 a {{ color:var(--teal); }}
-.colonnes {{ display:grid; grid-template-columns:1fr 1fr; gap:4px 18px; }}
+.panneau {{ background:var(--panel); border:1px solid var(--line);
+  border-radius:14px; padding:16px 18px; }}
+.deux {{ display:grid; grid-template-columns:1fr 1fr; gap:16px; }}
+@media (max-width:980px) {{ .deux {{ grid-template-columns:1fr; }} }}
+.mur-lobby {{ display:grid; grid-template-columns:repeat(5,1fr); gap:12px; }}
+@media (max-width:1050px) {{ .mur-lobby {{ grid-template-columns:repeat(3,1fr); }} }}
+@media (max-width:640px) {{ .mur-lobby {{ grid-template-columns:1fr 1fr; }} }}
+.lc {{ position:relative; aspect-ratio:11/15; border-radius:11px;
+  overflow:hidden; border:1px solid var(--line); background:#20203a; }}
+.lc > img {{ position:absolute; inset:0; width:100%; height:100%;
+  object-fit:cover; object-position:top; }}
+.lc-voile {{ position:absolute; inset:0; background:linear-gradient(180deg,
+  rgba(19,19,34,.05) 18%, rgba(19,19,34,.86) 62%, #131322 96%); }}
+.lc-tier {{ position:absolute; top:8px; right:8px; font:600 9.5px
+  "JetBrains Mono",monospace; color:var(--bone);
+  background:rgba(19,19,34,.85); border:1px solid var(--line);
+  padding:3px 6px; border-radius:4px; }}
+.lc-bas {{ position:absolute; left:0; right:0; bottom:0;
+  padding:9px 11px 10px; }}
+.lc-ch {{ font:700 14.5px "Space Grotesk",sans-serif; }}
+.lc-r {{ font-size:11px; margin-top:4px; line-height:1.45; }}
+.lc-s {{ color:var(--fog); font-size:10.5px; font-weight:400; }}
 .demo {{ background:#221a3a; border:1px solid var(--gold); color:#c9bfff;
-  border-radius:4px; padding:8px 14px; margin-bottom:14px; font-size:13.5px; }}
-.stop {{ background:#2a1522; border:2px solid var(--blood); color:var(--bone);
-  border-radius:10px; padding:12px 16px; margin:12px 0; font-size:16px;
-  line-height:1.5; }}
+  border-radius:6px; padding:8px 14px; margin-bottom:14px;
+  font-size:13.5px; }}
+.stop {{ background:#2a1522; border:2px solid var(--blood);
+  color:var(--bone); border-radius:12px; padding:13px 17px; margin:0 0 14px;
+  font-size:16px; line-height:1.5; }}
 .stop b {{ color:var(--blood); }}
 .tierp {{ color:var(--gold); margin:0 0 2px;
   font-family:"JetBrains Mono",monospace; font-size:13px; }}
+footer {{ color:var(--fog); font-size:11.5px; margin-top:22px; }}
 </style></head><body><main>
+<div class="topbar"><span class="brand">AUTOPSIE<b>.</b></span>
+  <span class="t-etat">● Champ select</span>
+  <span class="t-temps">tes chiffres, pas la moyenne mondiale</span></div>
 {bandeau}
-<h1>Champ select <b>· tes chiffres, pas la moyenne mondiale</b></h1>
 {stop}
-{etat}
-<div class="colonnes">
-  <div><h2>Adversaires qui te réussissent</h2>
-    {liste(forces, "Pas encore assez de données — joue, la base grandit.")}</div>
-  <div><h2>Adversaires qui te punissent</h2>
+<div class="hero">
+  {hero_img}
+  <div class="voile"></div>
+  <div class="hero-in">{etat}</div>
+</div>
+<div class="deux">
+  <div class="panneau"><h2>Adversaires qui te réussissent</h2>
+    {liste(forces, "Pas encore assez de données — joue, la base grandit.")}
+    <p class="note">Tes winrates contre eux quand tu joues ce pick — pas
+    des suggestions de pick.</p></div>
+  <div class="panneau"><h2>Adversaires qui te punissent</h2>
     {liste(risques, "Aucun matchup rouge connu avec ce pick.")}</div>
 </div>
-<p class="note">Ces deux colonnes parlent des champions <b>en face</b> (tes
-winrates contre eux quand tu joues ce pick) — ce ne sont pas des
-suggestions de pick.</p>
-{face}{nem_html}{bans_html}{lien}
-<p class="note">Lecture seule du client (LCU) · plus ta base de parties est
-profonde (<span class="mono">--deep</span>), plus ces chiffres sont fiables.
-{f"· Meta {meta.get('patch')} embarquée ({meta.get('maj', '')})" if meta.get('patch') else ""}</p>
+{face}{draft_p}
+<footer>Lecture seule du client (LCU) · plus ta base de parties est
+profonde, plus ces chiffres sont fiables.
+{f"· Meta {meta.get('patch')} embarquée ({meta.get('maj', '')})" if meta.get('patch') else ""}</footer>
 </main></body></html>"""
 
 
@@ -2844,7 +2912,7 @@ def rendu_ingame(data, cib, profils=None, rows=None, meta=None, tags=None):
         tm_ = tier_meta(meta or {}, vch)
         tmx = f" · <span class='n'>{tm_[0]}</span>" if tm_ else ""
         vis_html = f"""
-<h2 style="margin-top:18px">Ton vis-à-vis</h2>
+<h2>Ton vis-à-vis</h2>
 <div class="vis">
   <img class="vis-img" alt="" loading="lazy"
     src="https://ddragon.leagueoflegends.com/cdn/img/champion/loading/{vch}_0.jpg"
@@ -2862,56 +2930,85 @@ def rendu_ingame(data, cib, profils=None, rows=None, meta=None, tags=None):
     conds = conditions_victoire(champ, tags, ennemis_l) if champ else []
     conds_html = ""
     if conds:
-        conds_html = ("<h2 style='margin-top:18px'>Conditions de victoire"
-                      "</h2><div class='conds'>"
+        conds_html = ("<h2>Conditions de victoire</h2><div class='conds'>"
                       + "".join(f"<p class='cond'><span>◆</span> {c_}</p>"
                                 for c_ in conds) + "</div>")
 
-    # LES DEUX ÉQUIPES ------------------------------------------------------
-    def rangee(p, ennemi):
+    # LE LOBBY — mur de cartes champions, 2 rangées de 5 --------------------
+    vis_nom = ((vis or {}).get("riotIdGameName")
+               or (vis or {}).get("summonerName") or None)
+
+    def carte_j(p, ennemi):
         g = p.get("riotIdGameName") or p.get("summonerName") or "?"
         ch = p.get("championName", "") or "?"
         sc_ = p.get("scores") or {}
         kda = (f"{sc_.get('kills', 0)}/{sc_.get('deaths', 0)}/"
                f"{sc_.get('assists', 0)}")
+        est_moi = bool(nom and g.split("#")[0] == nom.split("#")[0])
+        est_vis = bool(ennemi and vis_nom and g == vis_nom)
         pr = (profils or {}).get(g)
         if pr:
             t_ = pr.get("tier", "")
             col = couleur_rang(t_)
             w_, l_ = pr.get("wins", 0), pr.get("losses", 0)
-            chip = (f"<span style='color:{col}'>{TIERS_FR.get(t_, t_)} "
+            rang = (f"<span style='color:{col};font-weight:600'>"
+                    f"{TIERS_FR.get(t_, t_)} "
                     f"{DIVS_FR.get(pr.get('rank', ''), '')} · "
                     f"{pr.get('leaguePoints', 0)} LP"
-                    f"{' 🔥' if pr.get('hotStreak') else ''}</span> "
-                    f"<span class='n'>{round(100 * w_ / max(1, w_ + l_))} %"
-                    f"</span>")
+                    f"{' 🔥' if pr.get('hotStreak') else ''}</span>"
+                    f"<span class='lc-s'>"
+                    f"{round(100 * w_ / max(1, w_ + l_))} % saison "
+                    f"({w_ + l_} p.)</span>")
         else:
-            chip = "<span class='n'>…</span>"
+            rang = "<span class='lc-s'>rang : … (~30 s)</span>"
         extra = ""
         if ennemi:
             m = mu.get(ch)
             if m:
                 cm = (C["teal"] if m[1] >= 55 else
                       C["blood"] if m[1] <= 45 else C["bone"])
-                extra = (f"<span class='pj-h' style='color:{cm}'>toi : "
-                         f"{m[1]} % ({m[0]}p)</span>")
-        moi_r = " pj-moi" if (nom and g.split('#')[0] == nom.split('#')[0]) else ""
-        return (f"<div class='pj{moi_r}'>{img_champ(ch)}"
-                f"<div class='pj-m'><b>{ch}</b>"
-                f"<span class='pj-n'>{g}</span>{extra}</div>"
-                f"<div class='pj-f'>{chip}"
-                f"<span class='mono pj-k'>{kda}</span></div></div>")
+                extra = (f"<span class='lc-m' style='color:{cm}'>toi : "
+                         f"{m[1]} % ({m[0]} p.)</span>")
+            else:
+                extra = "<span class='lc-m lc-s'>jamais affronté</span>"
+        tm_ = tier_meta(meta or {}, ch)
+        badge_t = f"<span class='lc-tier'>{tm_[0]}</span>" if tm_ else ""
+        chip = ("<span class='lc-chip lc-c-toi'>TOI</span>" if est_moi else
+                "<span class='lc-chip'>VIS-À-VIS</span>" if est_vis else "")
+        kl = " lc-moi" if est_moi else (" lc-vis" if est_vis else "")
+        art = (f"https://ddragon.leagueoflegends.com/cdn/img/champion/"
+               f"loading/{ch}_0.jpg")
+        return (f"<div class='lc{kl}'>"
+                f"<img src='{art}' alt='' loading='lazy' "
+                f"onerror=\"this.style.visibility='hidden'\">"
+                f"<div class='lc-voile'></div>{chip}{badge_t}"
+                f"<div class='lc-bas'>"
+                f"<div class='lc-ch'>{ch}</div>"
+                f"<div class='lc-j'>{g}</div>"
+                f"<div class='lc-r'>{rang}</div>{extra}"
+                f"<div class='lc-kda mono'>{kda} · "
+                f"{sc_.get('creepScore', 0)} cs</div>"
+                f"</div></div>")
 
     equipes = ""
     if allies_l or ennemis_l:
         note_p = ("" if profils else
                   "<p class='note'>Les rangs du lobby arrivent ~30 s après "
                   "le début de la partie.</p>")
-        equipes = (f"<h2 style='margin-top:18px'>Ton équipe</h2>"
-                   + "".join(rangee(p, False) for p in allies_l)
-                   + f"<h2 style='margin-top:18px'>En face</h2>"
-                   + "".join(rangee(p, True) for p in ennemis_l)
-                   + note_p)
+        equipes = ("<div class='panneau' style='margin-top:16px'>"
+                   "<h2>En face</h2><div class='mur-lobby'>"
+                   + "".join(carte_j(p, True) for p in ennemis_l)
+                   + "</div><h2 style='margin-top:18px'>Ton équipe</h2>"
+                   + "<div class='mur-lobby'>"
+                   + "".join(carte_j(p, False) for p in allies_l)
+                   + "</div>" + note_p + "</div>")
+
+    hero_img = ""
+    if champ:
+        hero_img = ("<img class=\"fond\" src=\"https://ddragon."
+                    "leagueoflegends.com/cdn/img/champion/splash/"
+                    f"{champ}_0.jpg\" alt=\"\" "
+                    "onerror=\"this.style.visibility='hidden'\">")
 
     return f"""<!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
@@ -2919,74 +3016,130 @@ def rendu_ingame(data, cib, profils=None, rows=None, meta=None, tags=None):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>En partie — Autopsie</title>
 <style>
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap');
 :root {{ --abyss:{C['abyss']}; --panel:{C['panel']}; --line:{C['line']};
   --bone:{C['bone']}; --fog:{C['fog']}; --gold:{C['gold']}; --teal:{C['teal']};
   --blood:{C['blood']}; }}
+* {{ box-sizing:border-box; }}
 body {{ margin:0; background:var(--abyss); color:var(--bone);
-  font:14px/1.5 Inter, system-ui, sans-serif; padding:16px 14px 40px; }}
-main {{ max-width:480px; margin:0 auto; }}
-h1 {{ font-family:"Space Grotesk", system-ui, sans-serif; font-weight:700;
-  font-size:21px; margin:0 0 2px; }}
-h1 b {{ color:var(--gold); font-weight:500; }}
-h2 {{ font:700 10.5px system-ui, sans-serif; text-transform:uppercase;
-  letter-spacing:.18em; color:var(--fog); margin:0 0 8px; }}
+  font:14.5px/1.5 Inter, system-ui, sans-serif; padding:18px 20px 50px; }}
+main {{ max-width:1240px; margin:0 auto; }}
+.topbar {{ display:flex; align-items:center; gap:16px; margin-bottom:14px; }}
+.brand {{ font:700 15px "Space Grotesk",system-ui,sans-serif;
+  letter-spacing:.06em; }}
+.brand b {{ color:var(--gold); }}
+.t-etat {{ color:var(--teal); font:600 11px Inter,sans-serif;
+  text-transform:uppercase; letter-spacing:.16em; }}
+.t-temps {{ margin-left:auto; font-family:"JetBrains Mono",monospace;
+  color:var(--fog); font-size:13px; }}
+.hero {{ position:relative; border-radius:14px; overflow:hidden;
+  border:1px solid var(--line); min-height:170px; margin-bottom:16px;
+  background:var(--panel); display:flex; align-items:flex-end; }}
+.hero img.fond {{ position:absolute; inset:0; width:100%; height:100%;
+  object-fit:cover; object-position:center 18%; }}
+.hero .voile {{ position:absolute; inset:0; background:
+  linear-gradient(90deg, rgba(19,19,34,.94) 16%, rgba(19,19,34,.42) 55%,
+  rgba(19,19,34,.18)),
+  linear-gradient(0deg, rgba(19,19,34,.96), rgba(19,19,34,0) 62%); }}
+.hero-in {{ position:relative; padding:18px 22px; }}
+h1 {{ font-family:"Space Grotesk",system-ui,sans-serif; font-weight:700;
+  font-size:31px; margin:0 0 4px; letter-spacing:-.01em; }}
+h1 b {{ color:var(--gold); font-weight:700; }}
+.consigne {{ margin:0; font-size:15px; line-height:1.5; max-width:760px; }}
+h2 {{ font:700 11px Inter,sans-serif; text-transform:uppercase;
+  letter-spacing:.18em; color:var(--fog); margin:0 0 10px; }}
 .mono {{ font-family:"JetBrains Mono", Consolas, monospace; }}
-.temps {{ font-family:"JetBrains Mono",monospace; color:var(--fog);
-  margin:0 0 12px; font-size:12.5px; }}
 .n {{ color:var(--fog); font-size:11.5px; }}
-.grille {{ display:grid; grid-template-columns:1fr 1fr; gap:8px; }}
+.grille {{ display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }}
+@media (max-width:860px) {{ .grille {{ grid-template-columns:1fr 1fr; }} }}
 .carte {{ background:var(--panel); border:1px solid var(--line);
-  border-radius:10px; padding:10px 12px; }}
+  border-radius:12px; padding:12px 14px; }}
 .k-l {{ margin:0; color:var(--fog); font-size:10px; text-transform:uppercase;
-  letter-spacing:.1em; }}
-.k-v {{ margin:2px 0 0; font-family:"JetBrains Mono",monospace;
-  font-size:23px; font-weight:600; }}
+  letter-spacing:.12em; }}
+.k-v {{ margin:3px 0 0; font-family:"JetBrains Mono",monospace;
+  font-size:26px; font-weight:600; }}
 .k-c {{ margin:1px 0 0; color:var(--fog); font-size:10.5px; }}
-.consigne {{ margin-top:10px; background:var(--panel);
-  border:1px solid {C['gold']}66; border-radius:10px; padding:10px 13px;
-  font-size:13.5px; line-height:1.5; }}
-.vis {{ display:flex; background:var(--panel);
+.panneau {{ background:var(--panel); border:1px solid var(--line);
+  border-radius:14px; padding:16px 18px; }}
+.mur-lobby {{ display:grid; grid-template-columns:repeat(5,1fr); gap:12px; }}
+@media (max-width:1050px) {{ .mur-lobby {{ grid-template-columns:repeat(3,1fr); }} }}
+@media (max-width:640px) {{ .mur-lobby {{ grid-template-columns:1fr 1fr; }} }}
+.lc {{ position:relative; aspect-ratio:11/15; border-radius:11px;
+  overflow:hidden; border:1px solid var(--line); background:#20203a; }}
+.lc > img {{ position:absolute; inset:0; width:100%; height:100%;
+  object-fit:cover; object-position:top; }}
+.lc-voile {{ position:absolute; inset:0; background:linear-gradient(180deg,
+  rgba(19,19,34,.05) 18%, rgba(19,19,34,.86) 62%, #131322 96%); }}
+.lc-moi {{ border-color:var(--teal); box-shadow:0 0 0 1px var(--teal) inset; }}
+.lc-vis {{ border-color:var(--gold); box-shadow:0 0 0 1px var(--gold) inset; }}
+.lc-chip {{ position:absolute; top:8px; left:8px; font:700 9px
+  "Space Grotesk",sans-serif; letter-spacing:.13em; color:var(--gold);
+  border:1px solid var(--gold); background:rgba(19,19,34,.85);
+  padding:3px 7px; border-radius:4px; }}
+.lc-c-toi {{ color:var(--teal); border-color:var(--teal); }}
+.lc-tier {{ position:absolute; top:8px; right:8px; font:600 9.5px
+  "JetBrains Mono",monospace; color:var(--bone);
+  background:rgba(19,19,34,.85); border:1px solid var(--line);
+  padding:3px 6px; border-radius:4px; }}
+.lc-bas {{ position:absolute; left:0; right:0; bottom:0;
+  padding:9px 11px 10px; }}
+.lc-ch {{ font:700 14.5px "Space Grotesk",sans-serif; }}
+.lc-j {{ color:var(--fog); font-size:10.5px; white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis; }}
+.lc-r {{ font-size:11px; margin-top:4px; line-height:1.45; }}
+.lc-s {{ display:block; color:var(--fog); font-size:10.5px;
+  font-weight:400; }}
+.lc-m {{ display:block; font-size:11px; font-weight:600; margin-top:2px; }}
+.lc-kda {{ color:var(--fog); font-size:10.5px; margin-top:3px; }}
+.deux {{ display:grid; grid-template-columns:1fr 1fr; gap:16px;
+  margin-top:16px; }}
+@media (max-width:980px) {{ .deux {{ grid-template-columns:1fr; }} }}
+.vis {{ display:flex; background:rgba(255,255,255,.015);
   border:1px solid {C['gold']}55; border-radius:12px; overflow:hidden; }}
-.vis-img {{ width:96px; object-fit:cover; object-position:top;
+.vis-img {{ width:112px; object-fit:cover; object-position:top;
   background:#20203a; flex:none; }}
-.vis-d {{ padding:10px 12px; min-width:0; }}
-.vis-c {{ margin:0; font:700 16px "Space Grotesk", system-ui, sans-serif; }}
-.vis-l {{ margin:4px 0 0; font-size:12.5px; }}
-.vis-p {{ margin:8px 0 2px; font-size:12.5px; line-height:1.5;
-  border-left:3px solid {C['gold']}; padding-left:8px; }}
-.conds {{ background:var(--panel); border:1px solid var(--line);
-  border-radius:12px; padding:10px 13px; }}
-.cond {{ margin:6px 0; font-size:13px; line-height:1.5; }}
-.cond span {{ color:var(--gold); margin-right:5px; }}
-.pj {{ display:flex; align-items:center; gap:9px; padding:6px 9px;
-  border-radius:9px; background:rgba(255,255,255,.015); margin:3px 0; }}
-.pj-moi {{ background:rgba(139,123,255,.09); }}
-.face {{ width:28px; height:28px; border-radius:7px; flex:none;
-  background:#20203a; object-fit:cover; }}
-.pj-m {{ min-width:0; display:flex; flex-direction:column; }}
-.pj-m b {{ font-size:13px; }}
-.pj-n {{ color:var(--fog); font-size:10.5px; max-width:140px;
-  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }}
-.pj-h {{ font-size:10.5px; }}
-.pj-f {{ margin-left:auto; text-align:right; display:flex;
-  flex-direction:column; font-size:11.5px; white-space:nowrap; }}
-.pj-k {{ color:var(--fog); font-size:11px; }}
-.note {{ color:var(--fog); font-size:12px; margin-top:10px; }}
+.vis-d {{ padding:12px 14px; min-width:0; }}
+.vis-c {{ margin:0; font:700 17px "Space Grotesk", system-ui, sans-serif; }}
+.vis-l {{ margin:5px 0 0; font-size:13px; }}
+.vis-p {{ margin:10px 0 2px; font-size:13px; line-height:1.55;
+  border-left:3px solid {C['gold']}; padding-left:9px; }}
+.conds {{ background:rgba(255,255,255,.015); border:1px solid var(--line);
+  border-radius:12px; padding:12px 15px; }}
+.cond {{ margin:7px 0; font-size:13.5px; line-height:1.55; }}
+.cond span {{ color:var(--gold); margin-right:6px; }}
+.note {{ color:var(--fog); font-size:12px; margin-top:12px; }}
+footer {{ color:var(--fog); font-size:11.5px; margin-top:22px; }}
 </style></head><body><main>
-<h1>En partie <b>· {champ or 'ta game'}</b></h1>
-<p class="temps">{t // 60}:{t % 60:02d} · mise à jour toutes les 5 s</p>
+<div class="topbar"><span class="brand">AUTOPSIE<b>.</b></span>
+  <span class="t-etat">● En partie</span>
+  <span class="t-temps">{t // 60}:{t % 60:02d} · maj 5 s</span></div>
+
+<div class="hero">
+  {hero_img}
+  <div class="voile"></div>
+  <div class="hero-in">
+    <h1>{champ or 'Ta game'} <b>· en direct</b></h1>
+    <p class="consigne"><b style="color:{ccol}">Consigne —</b> {consigne}</p>
+  </div>
+</div>
+
 <div class="grille">
-  {tuile("Morts", f"{d}<span style='font-size:14px;color:var(--fog)'>/{fnum(cd)}</span>", "le contrat", morts_col)}
+  {tuile("Morts", f"{d}<span style='font-size:15px;color:var(--fog)'>/{fnum(cd)}</span>", "le contrat", morts_col)}
   {tuile("CS / min", fnum(csm) if csm is not None else "—", f"cible ≥ {fnum(ccs)}" if ccs else "pas de cible", cs_col)}
   {tuile("Participation", f"{kp}%" if kp is not None else "—", f"cible ≥ {fnum(ckp)}%", kp_col)}
   {tuile("K/D/A", f"{k}/{d}/{a}", "en direct", C["bone"])}
 </div>
-<div class="consigne" style="border-color:{ccol}66"><b style="color:{ccol}">Consigne :</b> {consigne}</div>
-{vis_html}
-{conds_html}
+
 {equipes}
-<p class="note">Live Client Data API (lecture seule, officielle Riot) ·
-le verdict complet tombe au dashboard après la partie.</p>
+
+<div class="deux">
+  <div class="panneau">{vis_html or "<h2>Ton vis-à-vis</h2><p class='n'>Pas encore identifié — il apparaîtra dès que les positions sont connues.</p>"}</div>
+  <div class="panneau">{conds_html or "<h2>Conditions de victoire</h2><p class='n'>En attente de ton champion…</p>"}</div>
+</div>
+
+<footer>Live Client Data API (lecture seule, officielle Riot) · rangs du
+lobby via ta clé · le verdict complet tombe au dashboard après la
+partie.</footer>
 </main></body></html>"""
 
 
