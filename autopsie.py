@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.3.2"
+__version__ = "1.4.0"
 
 import base64
 import json
@@ -1459,6 +1459,36 @@ def kpi(label, val, cible, inverse=False, unite=""):
             f"<p class='k-c'>cible {signe} {fnum(cible)}{unite} · 20 dernières</p></div>")
 
 
+def cartes_champions(rows, pool):
+    """Le mur de cartes champions — ton écurie, façon client LoL :
+    2 rangées de cartes, art officiel en fond, winrate en gros."""
+    stats = {}
+    for r in rows:
+        n, w = stats.get(r["champion"], (0, 0))
+        stats[r["champion"]] = (n + 1, w + r["win"])
+    top = sorted(stats.items(), key=lambda kv: -kv[1][0])[:10]
+    cartes = []
+    for c, (n, w) in top:
+        wr = round(100 * w / n)
+        coul = ("var(--teal)" if wr >= 52
+                else "var(--blood)" if wr <= 47 else "var(--bone)")
+        statut = ("TITULAIRE" if c in pool["tit"]
+                  else "SITU" if c in pool["situ"] else "")
+        chip = f"<span class='cc-chip'>{statut}</span>" if statut else ""
+        art = (f"https://ddragon.leagueoflegends.com/cdn/img/champion/"
+               f"loading/{c}_0.jpg")
+        cartes.append(
+            f"<div class='cc{' cc-tit' if statut == 'TITULAIRE' else ''}'>"
+            f"<img src='{art}' alt='' loading='lazy'>"
+            f"<div class='cc-voile'></div>{chip}"
+            f"<div class='cc-bas'><div class='cc-nom'>{c}</div>"
+            f"<div class='cc-wr' style='color:{coul}'>{wr}%</div>"
+            f"<div class='cc-n'>{w}V · {n - w}D — {n} parties</div>"
+            f"<div class='cc-barre'><i style='width:{wr}%;"
+            f"background:{coul}'></i></div></div></div>")
+    return "<div class='mur-champs'>" + "".join(cartes) + "</div>"
+
+
 def rendu_html(rows, deaths, rank, agg, last_sync, campagne=None, demo=False,
                duos=None, mot=None):
     jours_restants = max(0, (FIN_DE_SAISON - date.today()).days)
@@ -1530,13 +1560,6 @@ def rendu_html(rows, deaths, rank, agg, last_sync, campagne=None, demo=False,
                f"le protocole dit {SESSION_MAX} max. Pose le clavier.</p>")
     elif agg["auj"]:
         vol = f"<p class='note'>{agg['auj']} partie(s) aujourd'hui — dans le cadre.</p>"
-
-    champ_lignes = "".join(
-        f"<tr><td class='cell-champ'>{img_champ(c)}<span>{c}</span></td>"
-        f"<td>{n}</td><td class='mono' style='color:"
-        f"{C['teal'] if wr >= 53 else C['blood'] if wr <= 47 else C['bone']}'>"
-        f"{wr}%</td><td>{fnum(d)}</td></tr>"
-        for c, n, wr, d, cs, kp in agg["champs"][:9])
 
     lignes = []
     for r in reversed(rows[-50:]):
@@ -1732,6 +1755,31 @@ td .face, .cell-champ .face {{ width:26px; height:26px; border-radius:6px; }}
 .b-ok {{ color:var(--teal); border-color:var(--teal); }}
 .b-af {{ color:var(--fog); }}
 .b-off {{ color:var(--blood); border-color:var(--blood); }}
+.mur-champs {{ display:grid; grid-template-columns:repeat(5,1fr); gap:14px; }}
+@media (max-width:1100px) {{ .mur-champs {{ grid-template-columns:repeat(3,1fr); }} }}
+@media (max-width:640px) {{ .mur-champs {{ grid-template-columns:repeat(2,1fr); }} }}
+.cc {{ position:relative; aspect-ratio:3/4; border-radius:10px;
+  overflow:hidden; border:1px solid var(--line); background:var(--panel); }}
+.cc img {{ position:absolute; inset:0; width:100%; height:100%;
+  object-fit:cover; object-position:top; }}
+.cc-voile {{ position:absolute; inset:0; background:linear-gradient(180deg,
+  rgba(19,19,34,0) 34%, rgba(19,19,34,.9) 76%, #131322 100%); }}
+.cc-tit {{ border-color:var(--gold);
+  box-shadow:0 0 0 1px var(--gold) inset, 0 10px 30px -18px var(--gold); }}
+.cc-chip {{ position:absolute; top:9px; left:9px;
+  font:700 9px "Space Grotesk",system-ui,sans-serif; letter-spacing:.14em;
+  background:rgba(19,19,34,.82); border:1px solid var(--gold);
+  color:var(--gold); padding:3px 7px; border-radius:4px; }}
+.cc-bas {{ position:absolute; left:0; right:0; bottom:0;
+  padding:10px 12px 12px; }}
+.cc-nom {{ font-family:"Space Grotesk",system-ui,sans-serif; font-weight:700;
+  font-size:15px; }}
+.cc-wr {{ font-family:"JetBrains Mono",Consolas,monospace; font-size:22px;
+  font-weight:700; line-height:1.15; }}
+.cc-n {{ color:var(--fog); font-size:11.5px; }}
+.cc-barre {{ height:3px; background:var(--line); border-radius:2px;
+  margin-top:7px; overflow:hidden; }}
+.cc-barre i {{ display:block; height:100%; border-radius:2px; }}
 .table-roule {{ max-height:520px; overflow:auto; }}
 .fd {{ display:flex; align-items:center; gap:10px; padding:8px 10px;
   border-left:3px solid transparent; border-radius:8px; margin:3px 0;
@@ -1820,6 +1868,7 @@ footer {{ color:var(--fog); font-size:12.5px; margin-top:26px; }}
   <button class="tab tab-on" data-vue="jour" type="button">Aujourd'hui{tdot}</button>
   <button class="tab" data-vue="campagne" type="button">La campagne</button>
   <button class="tab" data-vue="parties" type="button">Les parties</button>
+  <button class="tab" data-vue="champions" type="button">Champions</button>
   <button class="tab" data-vue="analyse" type="button">L'analyse</button>
 </div>
 
@@ -1864,12 +1913,17 @@ footer {{ color:var(--fog); font-size:12.5px; margin-top:26px; }}
 </div>
 </div>
 <aside class="col-side">
-<div class="panneau" style="margin-bottom:16px"><h2>Dernières parties</h2>
+<div class="panneau"><h2>Dernières parties</h2>
   {feed}</div>
-<div class="panneau"><h2>Par champion</h2>
-  <table><tr><th>Champion</th><th>P.</th><th>WR</th><th>Morts</th></tr>
-  {champ_lignes}</table></div>
 </aside>
+</div>
+</section>
+
+<section class="vue" id="vue-champions">
+<div class="panneau"><h2>Ton écurie — les plus joués</h2>
+{cartes_champions(rows, pool)}
+<p class="note">Winrate sur toute ta base · bordure violette = titulaire du
+pool · art officiel Riot.</p>
 </div>
 </section>
 
@@ -1973,6 +2027,135 @@ def charger_champions() -> dict:
         return table
     except Exception:
         return {}
+
+
+# ----------------------------------------------------------------------------
+# Fenêtre unique : un mini-serveur local sert LA page de l'appli, qui
+# bascule toute seule entre dashboard, champ select et in-game — façon
+# Porofessor. Un seul onglet, ouvert une seule fois.
+# ----------------------------------------------------------------------------
+VUE_UI = {"nom": "dashboard"}
+PAGES_UI = {"dashboard": "autopsie.html", "conseil": "conseil.html",
+            "ingame": "ingame.html"}
+
+
+def definir_vue(nom):
+    VUE_UI["nom"] = nom if nom in PAGES_UI else "dashboard"
+
+
+SHELL_UI = """<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AUTOPSIE</title>
+<style>
+:root { --abyss:#131322; --panel:#1a1a2e; --line:#2b2b4a; --bone:#f0eef8;
+  --fog:#8d8aa8; --gold:#8b7bff; --teal:#3ddfa8; --blood:#ff5d73; }
+html,body { margin:0; height:100%; background:var(--abyss); }
+#barre { height:38px; display:flex; align-items:center; gap:14px;
+  padding:0 14px; background:var(--panel);
+  border-bottom:1px solid var(--line);
+  font:13px system-ui,sans-serif; color:var(--bone); }
+#brand { font:700 14px "Space Grotesk",system-ui,sans-serif;
+  letter-spacing:.06em; cursor:pointer; user-select:none; }
+#brand b { color:var(--gold); }
+.dot { width:8px; height:8px; border-radius:50%; background:var(--fog);
+  display:inline-block; margin-right:7px; }
+.dot.conseil { background:var(--gold); }
+.dot.ingame { background:var(--teal); }
+#pill { color:var(--fog); letter-spacing:.04em; }
+#cadre { border:0; width:100%; height:calc(100% - 39px); display:block;
+  background:var(--abyss); }
+</style></head><body>
+<div id="barre">
+  <span id="brand" title="Revenir au dashboard">AUTOPSIE<b>.</b></span>
+  <span><span class="dot" id="dot"></span><span id="pill">…</span></span>
+</div>
+<iframe id="cadre" src="/page/dashboard"></iframe>
+<script>
+var vue = "dashboard", rev = 0, manuel = false;
+var libs = { dashboard: "En veille — dashboard",
+             conseil: "CHAMP SELECT", ingame: "EN PARTIE" };
+function tic() {
+  fetch("/etat").then(function (r) { return r.json(); })
+  .then(function (e) {
+    document.getElementById("pill").textContent = libs[e.vue] || e.vue;
+    document.getElementById("dot").className = "dot " + e.vue;
+    var change = e.vue !== vue;
+    var rafra = e.vue === "dashboard" && e.rev !== rev;
+    if (change) manuel = false;
+    if (!manuel && (change || rafra)) {
+      document.getElementById("cadre").src =
+        "/page/" + e.vue + "?r=" + e.rev;
+    }
+    vue = e.vue; rev = e.rev;
+  }).catch(function () {});
+}
+document.getElementById("brand").onclick = function () {
+  manuel = (vue !== "dashboard");
+  document.getElementById("cadre").src = "/page/dashboard?r=" + Date.now();
+};
+setInterval(tic, 2500); tic();
+</script></body></html>"""
+
+
+def serveur_ui(port_voulu=27315):
+    """Démarre en arrière-plan le serveur de la fenêtre unique.
+    Rend le port réellement utilisé."""
+    import http.server
+    import socketserver
+    import threading
+
+    class _H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _rep(self, code, ctype, corps):
+            self.send_response(code)
+            self.send_header("Content-Type", f"{ctype}; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(corps)))
+            self.end_headers()
+            try:
+                self.wfile.write(corps)
+            except Exception:
+                pass
+
+        def do_GET(self):
+            chemin = self.path.split("?")[0]
+            if chemin == "/":
+                self._rep(200, "text/html", SHELL_UI.encode("utf-8"))
+            elif chemin == "/etat":
+                nom = VUE_UI["nom"]
+                f = BASE / PAGES_UI[nom]
+                rev = int(f.stat().st_mtime) if f.exists() else 0
+                self._rep(200, "application/json",
+                          json.dumps({"vue": nom, "rev": rev}).encode())
+            elif chemin.startswith("/page/"):
+                nom = chemin[6:]
+                if nom in PAGES_UI and (BASE / PAGES_UI[nom]).exists():
+                    self._rep(200, "text/html",
+                              (BASE / PAGES_UI[nom]).read_bytes())
+                else:
+                    self._rep(200, "text/html",
+                              b"<body style='background:#131322;"
+                              b"color:#8d8aa8;font:14px system-ui;"
+                              b"padding:40px'>Rien ici pour l'instant.")
+            else:
+                self._rep(404, "text/plain", b"?")
+
+    class _Srv(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    srv = None
+    for port in (port_voulu, 0):
+        try:
+            srv = _Srv(("127.0.0.1", port), _H)
+            break
+        except OSError:
+            continue
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv.server_address[1]
 
 
 # ----------------------------------------------------------------------------
@@ -3076,6 +3259,11 @@ def coach(cfg, sync_min=5):
     champs = charger_champions()
     meta_j = charger_meta()
     tags_j = charger_tags()
+    port_ui = serveur_ui(int(cfg.get("port_ui", 27315) or 27315))
+    url_ui = f"http://127.0.0.1:{port_ui}/"
+    print(f"   Fenêtre unique : {url_ui} — dashboard, champ select et "
+          f"in-game basculent dedans, tout seuls, sans nouvel onglet.")
+    webbrowser.open(url_ui)
     conn = db_connect()
     noms_jours = ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"]
     print("— Mode coach actif —")
@@ -3212,10 +3400,12 @@ def coach(cfg, sync_min=5):
                                              meta=meta_j),
                                encoding="utf-8")
                 if not en_select:
-                    print(f"   Champ select détectée — conseils : {out}")
-                    webbrowser.open(out.as_uri())
+                    print("   Champ select détectée — la fenêtre bascule.")
+                    definir_vue("conseil")
                     en_select = True
             else:
+                if en_select and not en_game:
+                    definir_vue("dashboard")
                 en_select = False
             # 3 bis — en partie : le compagnon in-game (toutes les ~15 s)
             if tick % 5 == 0:
@@ -3234,8 +3424,8 @@ def coach(cfg, sync_min=5):
                                          tags=tags_j),
                             encoding="utf-8")
                         if not en_game:
-                            print(f"   Partie détectée — compagnon : {outg}")
-                            webbrowser.open(outg.as_uri())
+                            print("   Partie détectée — compagnon in-game.")
+                            definir_vue("ingame")
                             en_game = True
                             # le tableau de partie : rangs du lobby (~30 s)
                             noms = [(p.get("riotIdGameName")
@@ -3253,6 +3443,8 @@ def coach(cfg, sync_min=5):
                     except Exception:
                         pass
                 else:
+                    if en_game:
+                        definir_vue("dashboard")
                     en_game = False
                     lobby_profils = {}
             time.sleep(3)
@@ -3370,9 +3562,7 @@ def main():
                 except Exception as e:
                     print(f"   (historique partiel : {e} — je reprendrai "
                           f"là où j'en étais au prochain lancement)")
-            out0 = regen(conn0)
-            if premiere:
-                webbrowser.open(out0.as_uri())
+            regen(conn0)   # la fenêtre unique du coach ouvrira là-dessus
         except ApiKeyError as e:
             print(f"\n[!] {e}")
             sys.exit(1)
