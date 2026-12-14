@@ -16,7 +16,7 @@ Compilé avec PyInstaller (--onefile), il EMBARQUE Python : une fois l'exe
 forgé, plus rien d'autre n'est nécessaire sur la machine.
 """
 
-__version__ = "1.2"
+__version__ = "1.3"
 
 import json
 import os
@@ -32,10 +32,12 @@ from pathlib import Path
 # cerveau utilise (et quelques réserves pour l'avenir).
 import base64            # noqa: F401
 import csv               # noqa: F401  (réserve)
+import ctypes            # noqa: F401  (console réduite, fenêtre app)
 import datetime          # noqa: F401
 import html              # noqa: F401  (réserve)
 import http.server       # noqa: F401
 import random            # noqa: F401
+import shutil            # noqa: F401
 import socketserver      # noqa: F401
 import sqlite3           # noqa: F401
 import ssl               # noqa: F401
@@ -128,11 +130,10 @@ def main():
               "dossier, ou renseigne l'URL dans update.json.")
         return
 
-    # « lance tout » : le dashboard d'abord s'il existe, puis le coach.
+    # « lance tout » : le coach ouvre lui-même la fenêtre de l'appli.
+    # (Avant la 1.3, on ouvrait ici un onglet sur le vieux fichier HTML
+    # statique — c'est fini : une seule fenêtre, toujours à jour.)
     if not args:
-        tableau = BASE / "autopsie.html"
-        if tableau.exists():
-            webbrowser.open(tableau.as_uri())
         args = ["--coach"]
 
     sys.argv = ["autopsie.py"] + args

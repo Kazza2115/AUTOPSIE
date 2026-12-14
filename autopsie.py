@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.5.0"
+__version__ = "1.5.1"
 
 import base64
 import json
@@ -310,9 +310,9 @@ puis ton dashboard s'ouvrira ici même.</p>
     srv = socketserver.TCPServer(("127.0.0.1", 0), H)
     port = srv.server_address[1]
     srv.timeout = 1
-    print(f"Accueil Autopsie ouvert dans ton navigateur "
+    print(f"Accueil Autopsie ouvert "
           f"(http://127.0.0.1:{port}) — je t'attends…")
-    webbrowser.open(f"http://127.0.0.1:{port}/")
+    ouvrir_fenetre_app(f"http://127.0.0.1:{port}/")
     try:
         for _ in range(600):                 # 10 minutes max
             srv.handle_request()
@@ -2124,6 +2124,7 @@ SHELL_UI = """<!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AUTOPSIE</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23131322'/><path d='M6 25 L16 6 L26 25 Z' fill='%238b7bff'/><path d='M11.5 25 L16 16.5 L20.5 25 Z' fill='%23131322'/></svg>">
 <style>
 :root { --abyss:#131322; --panel:#1a1a2e; --line:#2b2b4a; --bone:#f0eef8;
   --fog:#8d8aa8; --gold:#8b7bff; --teal:#3ddfa8; --blood:#ff5d73; }
@@ -2173,6 +2174,56 @@ document.getElementById("brand").onclick = function () {
 };
 setInterval(tic, 2500); tic();
 </script></body></html>"""
+
+
+def ouvrir_fenetre_app(url):
+    """Ouvre l'appli dans une VRAIE fenêtre (mode app d'Edge/Chrome :
+    pas de barre d'adresse, pas d'onglets, sa propre entrée dans la
+    barre des tâches). Repli : onglet de navigateur classique."""
+    try:
+        import os
+        import shutil
+        cands = []
+        for ev in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+            base_ = os.environ.get(ev)
+            if base_:
+                cands += [
+                    Path(base_) / "Microsoft" / "Edge" / "Application"
+                    / "msedge.exe",
+                    Path(base_) / "Google" / "Chrome" / "Application"
+                    / "chrome.exe",
+                ]
+        for n in ("msedge", "chrome", "msedge.exe", "chrome.exe"):
+            w = shutil.which(n)
+            if w:
+                cands.append(Path(w))
+        for c in cands:
+            try:
+                if c.exists():
+                    subprocess.Popen(
+                        [str(c), f"--app={url}",
+                         "--window-size=1310,920"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL)
+                    return True
+            except Exception:
+                continue
+    except Exception:
+        pass
+    webbrowser.open(url)
+    return False
+
+
+def reduire_console():
+    """Réduit la console dans la barre des tâches (Windows) : la fenêtre
+    de l'appli prend le devant, le moteur tourne derrière."""
+    try:
+        import ctypes
+        h = ctypes.windll.kernel32.GetConsoleWindow()
+        if h:
+            ctypes.windll.user32.ShowWindow(h, 6)    # SW_MINIMIZE
+    except Exception:
+        pass
 
 
 def serveur_ui(port_voulu=27315):
@@ -3543,9 +3594,12 @@ def coach(cfg, sync_min=5):
     tags_j = charger_tags()
     port_ui = serveur_ui(int(cfg.get("port_ui", 27315) or 27315))
     url_ui = f"http://127.0.0.1:{port_ui}/"
-    print(f"   Fenêtre unique : {url_ui} — dashboard, champ select et "
-          f"in-game basculent dedans, tout seuls, sans nouvel onglet.")
-    webbrowser.open(url_ui)
+    print(f"   Fenêtre de l'appli : {url_ui} — dashboard, champ select "
+          f"et in-game basculent dedans, tout seuls.")
+    if ouvrir_fenetre_app(url_ui):
+        print("   (cette console, c'est le moteur — elle se réduit toute "
+              "seule, laisse-la vivre en arrière-plan)")
+        reduire_console()
     conn = db_connect()
     noms_jours = ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"]
     print("— Mode coach actif —")
