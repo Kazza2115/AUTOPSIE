@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.6.5"
+__version__ = "1.6.6"
 
 import base64
 import json
@@ -627,21 +627,36 @@ def sync(conn: sqlite3.Connection, cfg: dict, verbose: bool = True):
     if not proprietaire:
         meta_set(conn, "riot_id", actuel)
 
-    puuid = meta_get(conn, "puuid")
-    if not puuid:
-        acc = riot_get(f"https://{ROUTING}.api.riotgames.com/riot/account/v1/"
-                       f"accounts/by-riot-id/{name_q}/{tag_q}", key)
+    def _resoudre_puuid():
+        acc = riot_get(f"https://{ROUTING}.api.riotgames.com/riot/account/"
+                       f"v1/accounts/by-riot-id/{name_q}/{tag_q}", key)
         if not acc:
             print("Compte introuvable — vérifie le Riot ID dans config.json "
                   "(tu as peut-être encore renommé le compte…).")
             sys.exit(1)
-        puuid = acc["puuid"]
-        meta_set(conn, "puuid", puuid)
+        meta_set(conn, "puuid", acc["puuid"])
+        return acc["puuid"]
+
+    puuid = meta_get(conn, "puuid")
+    if not puuid:
+        puuid = _resoudre_puuid()
         print(f"Compte lié : {cfg['riot_id']}#{cfg['tag_line']}")
 
-    # Rang actuel (SoloQ)
-    entries = riot_get(f"https://{PLATFORM}.api.riotgames.com/lol/league/v4/"
-                       f"entries/by-puuid/{puuid}", key) or []
+    # Rang actuel (SoloQ). Les puuid sont CHIFFRÉS PAR CLÉ chez Riot :
+    # après un changement de clé, le puuid stocké devient illisible et
+    # Riot répond 400 — dans ce cas on le re-dérive avec la clé actuelle
+    # et on repart, tout seul.
+    url_rang = (f"https://{PLATFORM}.api.riotgames.com/lol/league/v4/"
+                f"entries/by-puuid/{{}}")
+    try:
+        entries = riot_get(url_rang.format(puuid), key) or []
+    except ApiKeyError as e:
+        if "400" not in str(e):
+            raise
+        puuid = _resoudre_puuid()
+        print("   (nouvelle clé détectée — identifiant re-dérivé, "
+              "rien à faire de ton côté)")
+        entries = riot_get(url_rang.format(puuid), key) or []
     solo = next((e for e in entries if e.get("queueType") == "RANKED_SOLO_5x5"), None)
     if solo:
         meta_set(conn, "rank", solo)
