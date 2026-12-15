@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.6.2"
+__version__ = "1.6.3"
 
 import base64
 import json
@@ -2319,6 +2319,29 @@ setInterval(tic, 2500); tic();
 </script></body></html>"""
 
 
+# Mise à jour DOUCE des pages live : on va chercher la page fraîche en
+# arrière-plan et on ne remplace le rendu QUE si data-rev a changé.
+# Fini le meta-refresh qui fait clignoter toute la fenêtre.
+SCRIPT_DOUX = """<script>
+(function () {
+  function tic() {
+    fetch(location.href, {cache: "no-store"}).then(function (r) {
+      return r.text();
+    }).then(function (t) {
+      var doc = new DOMParser().parseFromString(t, "text/html");
+      var neuf = doc.body.getAttribute("data-rev") || "";
+      if (neuf && neuf !== document.body.getAttribute("data-rev")) {
+        var y = window.scrollY;
+        document.body.replaceWith(doc.body);
+        window.scrollTo(0, y);
+      }
+    }).catch(function () {});
+  }
+  setInterval(tic, @MS@);
+})();
+</script>"""
+
+
 def ouvrir_fenetre_app(url):
     """Ouvre l'appli dans une VRAIE fenêtre (mode app d'Edge/Chrome :
     pas de barre d'adresse, pas d'onglets, sa propre entrée dans la
@@ -2906,7 +2929,9 @@ def rendu_conseil(pick, ennemis, bans, rows, demo=False, meta=None):
                 f"<span class='n'>sur {nem[1]} parties</span></p>") if nem else ""
     bans_html = (f"<p class='note'>Déjà bannis : {', '.join(bans)}</p>"
                  if bans else "")
-    refresh = "" if demo else "<meta http-equiv='refresh' content='3'>"
+    rev_cle = abs(hash(f"{pick}|{','.join(ennemis or [])}|"
+                       f"{','.join(bans or [])}"))
+    maj_douce = "" if demo else SCRIPT_DOUX.replace("@MS@", "2500")
     bandeau = ("<div class='demo'>Aperçu de démonstration — en vrai, cette "
                "page se met à jour toute seule pendant ta champ select.</div>"
                if demo else "")
@@ -2920,7 +2945,7 @@ def rendu_conseil(pick, ennemis, bans, rows, demo=False, meta=None):
     draft_p = (f"<div class='panneau' style='margin-top:16px'>{draft}</div>"
                if draft else "")
     return f"""<!doctype html>
-<html lang="fr"><head><meta charset="utf-8">{refresh}
+<html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Champ select — Autopsie</title>
 <style>
@@ -2993,7 +3018,7 @@ a {{ color:var(--teal); }}
 .tierp {{ color:var(--gold); margin:0 0 2px;
   font-family:"JetBrains Mono",monospace; font-size:13px; }}
 footer {{ color:var(--fog); font-size:11.5px; margin-top:22px; }}
-</style></head><body><main>
+</style></head><body data-rev="{rev_cle}"><main>
 <div class="topbar"><span class="brand">AUTOPSIE<b>.</b></span>
   <span class="t-etat">● Champ select</span>
   <span class="t-temps">tes chiffres, pas la moyenne mondiale</span></div>
@@ -3016,7 +3041,7 @@ footer {{ color:var(--fog); font-size:11.5px; margin-top:22px; }}
 <footer>Lecture seule du client (LCU) · plus ta base de parties est
 profonde, plus ces chiffres sont fiables.
 {f"· Meta {meta.get('patch')} embarquée ({meta.get('maj', '')})" if meta.get('patch') else ""}</footer>
-</main></body></html>"""
+</main>{maj_douce}</body></html>"""
 
 
 def profils_lobby(cfg, noms):
@@ -3350,7 +3375,6 @@ def rendu_ingame(data, cib, profils=None, rows=None, meta=None, tags=None):
 
     return f"""<!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
-<meta http-equiv="refresh" content="5">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>En partie — Autopsie</title>
 <style>
@@ -3447,10 +3471,10 @@ h2 {{ font:700 11px Inter,sans-serif; text-transform:uppercase;
 .cond span {{ color:var(--gold); margin-right:6px; }}
 .note {{ color:var(--fog); font-size:12px; margin-top:12px; }}
 footer {{ color:var(--fog); font-size:11.5px; margin-top:22px; }}
-</style></head><body><main>
+</style></head><body data-rev="{t}"><main>
 <div class="topbar"><span class="brand">AUTOPSIE<b>.</b></span>
   <span class="t-etat">● En partie</span>
-  <span class="t-temps">{t // 60}:{t % 60:02d} · maj 5 s</span></div>
+  <span class="t-temps">{t // 60}:{t % 60:02d} · mise à jour douce</span></div>
 
 <div class="hero">
   {hero_img}
@@ -3478,7 +3502,7 @@ footer {{ color:var(--fog); font-size:11.5px; margin-top:22px; }}
 <footer>Live Client Data API (lecture seule, officielle Riot) · rangs du
 lobby via ta clé · le verdict complet tombe au dashboard après la
 partie.</footer>
-</main></body></html>"""
+</main>{SCRIPT_DOUX.replace("@MS@", "4000")}</body></html>"""
 
 
 def dossier_coach(conn, rows, agg, rank, campagne, pool, cib):
