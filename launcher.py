@@ -16,7 +16,7 @@ Compilé avec PyInstaller (--onefile), il EMBARQUE Python : une fois l'exe
 forgé, plus rien d'autre n'est nécessaire sur la machine.
 """
 
-__version__ = "1.3"
+__version__ = "1.4"
 
 import json
 import os
@@ -117,6 +117,7 @@ def mettre_a_jour():
 
 def main():
     os.chdir(BASE)
+    print(f"AUTOPSIE — lanceur v{__version__}")
     args = sys.argv[1:]
     mettre_a_jour()
 

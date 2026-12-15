@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.6.1"
+__version__ = "1.6.2"
 
 import base64
 import json
@@ -2336,7 +2336,22 @@ def ouvrir_fenetre_app(url):
                     Path(base_) / "Google" / "Chrome" / "Application"
                     / "chrome.exe",
                 ]
-        for n in ("msedge", "chrome", "msedge.exe", "chrome.exe"):
+        la = os.environ.get("LOCALAPPDATA")
+        if la:
+            cands += [
+                Path(la) / "BraveSoftware" / "Brave-Browser"
+                / "Application" / "brave.exe",
+                Path(la) / "Programs" / "Opera GX" / "opera.exe",
+                Path(la) / "Programs" / "Opera" / "opera.exe",
+            ]
+        for ev in ("PROGRAMFILES", "PROGRAMFILES(X86)"):
+            base_ = os.environ.get(ev)
+            if base_:
+                cands.append(Path(base_) / "BraveSoftware"
+                             / "Brave-Browser" / "Application"
+                             / "brave.exe")
+        for n in ("msedge", "chrome", "brave", "opera",
+                  "msedge.exe", "chrome.exe"):
             w = shutil.which(n)
             if w:
                 cands.append(Path(w))
@@ -3737,6 +3752,7 @@ def coach(cfg, sync_min=5):
     champs = charger_champions()
     meta_j = charger_meta()
     tags_j = charger_tags()
+    print(f"   Cerveau Autopsie v{__version__}")
     port_ui = serveur_ui(int(cfg.get("port_ui", 27315) or 27315))
     url_ui = f"http://127.0.0.1:{port_ui}/"
     print(f"   Fenêtre de l'appli : {url_ui} — dashboard, champ select "
