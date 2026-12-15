@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.6.6"
+__version__ = "1.7.0"
 
 import base64
 import json
@@ -4148,6 +4148,70 @@ def main():
         cfg["count"] = max(1, min(100, int(args[i + 1])))
         CONFIG_PATH.write_text(json.dumps(cfg, indent=2, ensure_ascii=False),
                                encoding="utf-8")
+
+    if "--soiree" in args:
+        # Rapport de la journée : chaque partie avec les scores des 10
+        # joueurs — à copier-coller à ton coach pour l'autopsie.
+        conn = db_connect()
+        key = cfg["api_key"]
+        puuid = meta_get(conn, "puuid")
+        aujourd = date.today()
+        mids = [r[0] for r in conn.execute(
+            "SELECT match_id FROM matches ORDER BY ts DESC LIMIT 12")]
+        lignes_j = []
+        for mid in mids:
+            try:
+                m = riot_get(f"https://{ROUTING}.api.riotgames.com/lol/"
+                             f"match/v5/matches/{mid}", key)
+            except Exception:
+                continue
+            info = (m or {}).get("info") or {}
+            if date.fromtimestamp(
+                    info.get("gameCreation", 0) / 1000) != aujourd:
+                continue
+            duree = info.get("gameDuration", 0)
+            parts = info.get("participants") or []
+            moi = next((p for p in parts if p.get("puuid") == puuid), None)
+            if not moi:
+                continue
+            res = "VICTOIRE" if moi.get("win") else "DÉFAITE"
+            heure = time.strftime(
+                "%H:%M", time.localtime(info.get("gameCreation", 0) / 1000))
+
+            def lj(p):
+                cs = (p.get("totalMinionsKilled", 0)
+                      + p.get("neutralMinionsKilled", 0))
+                deg = p.get("totalDamageDealtToChampions", 0)
+                etoile = " ←toi" if p.get("puuid") == puuid else ""
+                return (f"{p.get('championName', '?'):<12} "
+                        f"{p.get('kills', 0)}/{p.get('deaths', 0)}/"
+                        f"{p.get('assists', 0):<3} {cs:>3}cs "
+                        f"{deg / 1000:.1f}k dég{etoile}")
+
+            allies = [p for p in parts
+                      if p.get("teamId") == moi.get("teamId")]
+            face = [p for p in parts
+                    if p.get("teamId") != moi.get("teamId")]
+            m_all = sum(p.get("deaths", 0) for p in allies)
+            lignes_j.append(
+                f"\n━━ {heure} · {res} · {duree // 60}:{duree % 60:02d} · "
+                f"morts de ton équipe : {m_all}\n   TON ÉQUIPE\n"
+                + "".join(f"     {lj(p)}\n" for p in allies)
+                + "   EN FACE\n"
+                + "".join(f"     {lj(p)}\n" for p in face))
+        if not lignes_j:
+            print("Aucune partie aujourd'hui dans la base — lance d'abord "
+                  "l'appli pour synchroniser, puis reviens.")
+        else:
+            rapport = (f"RAPPORT DE SOIRÉE — {aujourd.strftime('%d.%m.%Y')}"
+                       + "".join(lignes_j)
+                       + "\n(copie-colle tout ce bloc à ton coach)")
+            print(rapport)
+            (BASE / "rapport-soiree.txt").write_text(rapport,
+                                                     encoding="utf-8")
+            print(f"\nAussi écrit dans : {BASE / 'rapport-soiree.txt'}")
+        conn.close()
+        return
 
     if "--dossier" in args:
         conn = db_connect()
