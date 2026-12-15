@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 
 import base64
 import json
@@ -2250,7 +2250,8 @@ def charger_champions() -> dict:
 # ----------------------------------------------------------------------------
 VUE_UI = {"nom": "dashboard"}
 PAGES_UI = {"dashboard": "autopsie.html", "conseil": "conseil.html",
-            "ingame": "ingame.html"}
+            "ingame": "ingame.html", "bilan": "bilan.html"}
+DEMANDES_UI = {"fin_session": False}   # le bouton « Fin de session »
 NOTIFS_UI = []                 # les alertes, affichées PAR la fenêtre
 _NOTIF_SEQ = {"n": 0}
 DERNIER_POLL = {"t": 0.0}      # dernier signe de vie de la fenêtre
@@ -2280,7 +2281,14 @@ html,body { margin:0; height:100%; background:var(--abyss); }
   display:inline-block; margin-right:7px; }
 .dot.conseil { background:var(--gold); }
 .dot.ingame { background:var(--teal); }
+.dot.bilan { background:var(--blood); }
 #pill { color:var(--fog); letter-spacing:.04em; }
+#fin { margin-left:auto; background:none; border:1px solid var(--blood);
+  color:var(--blood); font:600 11px system-ui,sans-serif;
+  letter-spacing:.08em; padding:5px 11px; border-radius:7px;
+  cursor:pointer; }
+#fin:hover { background:rgba(255,93,115,.12); }
+#fin:disabled { opacity:.5; cursor:default; }
 #cadre { border:0; width:100%; height:calc(100% - 39px); display:block;
   background:var(--abyss); }
 #toasts { position:fixed; top:46px; right:12px; width:330px; z-index:50;
@@ -2306,6 +2314,9 @@ html,body { margin:0; height:100%; background:var(--abyss); }
 <div id="barre">
   <span id="brand" title="Revenir au dashboard">AUTOPSIE<b>.</b></span>
   <span><span class="dot" id="dot"></span><span id="pill">…</span></span>
+  <button id="fin" type="button"
+    title="Clore la session : le coach analyse toutes tes parties du jour">
+    Fin de session</button>
 </div>
 <iframe id="cadre" src="/page/dashboard"></iframe>
 <div id="toasts"></div>
@@ -2334,7 +2345,16 @@ function montre(n) {
   if (n.genre !== "stop") setTimeout(function () { enleve(d); }, 9000);
 }
 var libs = { dashboard: "En veille — dashboard",
-             conseil: "CHAMP SELECT", ingame: "EN PARTIE" };
+             conseil: "CHAMP SELECT", ingame: "EN PARTIE",
+             bilan: "BILAN DE SESSION" };
+document.getElementById("fin").onclick = function () {
+  var b = this;
+  b.disabled = true; b.textContent = "Bilan en cours…";
+  fetch("/fin-session").catch(function () {});
+  setTimeout(function () {
+    b.disabled = false; b.textContent = "Fin de session";
+  }, 25000);
+};
 function tic() {
   fetch("/etat").then(function (r) { return r.json(); })
   .then(function (e) {
@@ -2473,6 +2493,9 @@ def serveur_ui(port_voulu=27315):
             chemin = self.path.split("?")[0]
             if chemin == "/":
                 self._rep(200, "text/html", SHELL_UI.encode("utf-8"))
+            elif chemin == "/fin-session":
+                DEMANDES_UI["fin_session"] = True
+                self._rep(200, "application/json", b'{"ok": true}')
             elif chemin == "/etat":
                 DERNIER_POLL["t"] = time.time()
                 nom = VUE_UI["nom"]
@@ -3860,6 +3883,294 @@ def regen(conn) -> Path:
 
 
 # ----------------------------------------------------------------------------
+# Fin de session : le coach rend son bilan, systématiquement
+# ----------------------------------------------------------------------------
+def collecte_session(conn, cfg):
+    """Les parties du jour avec les 10 joueurs de chacune — la matière
+    première du bilan."""
+    key = cfg["api_key"]
+    puuid = meta_get(conn, "puuid")
+    mids = [r[0] for r in conn.execute(
+        "SELECT match_id FROM matches ORDER BY ts DESC LIMIT 14")]
+    parties = []
+    for mid in mids:
+        try:
+            m = riot_get(f"https://{ROUTING}.api.riotgames.com/lol/match/"
+                         f"v5/matches/{mid}", key)
+        except Exception:
+            continue
+        info = (m or {}).get("info") or {}
+        if date.fromtimestamp(
+                info.get("gameCreation", 0) / 1000) != date.today():
+            continue
+        parts = info.get("participants") or []
+        moi = next((p for p in parts if p.get("puuid") == puuid), None)
+        if not moi:
+            continue
+        parties.append({
+            "heure": time.strftime("%H:%M", time.localtime(
+                info.get("gameCreation", 0) / 1000)),
+            "crea": info.get("gameCreation", 0),
+            "duree": info.get("gameDuration", 0) or 1,
+            "win": bool(moi.get("win")),
+            "moi": moi,
+            "allies": [p for p in parts
+                       if p.get("teamId") == moi.get("teamId")],
+            "face": [p for p in parts
+                     if p.get("teamId") != moi.get("teamId")],
+        })
+    parties.sort(key=lambda p: p["crea"])
+    return parties
+
+
+def rendu_bilan(parties, cib, pool, rank, rush_dep):
+    """Le bilan de session : verdict par partie, bulletin, fautes de
+    protocole, mot du coach — et le rapport à coller à Claude."""
+    aujourd = date.today().strftime("%d.%m.%Y")
+
+    def cs_de(p):
+        return (p.get("totalMinionsKilled", 0)
+                + p.get("neutralMinionsKilled", 0))
+
+    v = sum(1 for g in parties if g["win"])
+    p_ = len(parties) - v
+    cartes, texte, fautes, forces = [], [], [], []
+    pertes_consec, faute_stop = 0, False
+    cf = rush_cfg().get("couvre_feu", "20:30")
+    for g in parties:
+        moi = g["moi"]
+        k, d, a = (moi.get("kills", 0), moi.get("deaths", 0),
+                   moi.get("assists", 0))
+        csm = round(cs_de(moi) / (g["duree"] / 60), 1)
+        deg = moi.get("totalDamageDealtToChampions", 0)
+        morts_eq = sum(x.get("deaths", 0) for x in g["allies"])
+        deg_eq = sum(x.get("totalDamageDealtToChampions", 0)
+                     for x in g["allies"]) or 1
+        deg_enn = sum(x.get("totalDamageDealtToChampions", 0)
+                      for x in g["face"])
+        rang_deg = 1 + sum(1 for x in g["allies"]
+                           if x.get("totalDamageDealtToChampions", 0) > deg)
+        moins_morts = d == min(x.get("deaths", 0) for x in g["allies"])
+        pick = moi.get("championName", "?")
+        dans_pool = pick in pool["tit"] or pick in pool["situ"]
+        effondres = [x for x in g["allies"] if x is not moi
+                     and x.get("deaths", 0) >= 10]
+        loterie = (not g["win"]) and (
+            morts_eq >= 32 or effondres or deg_eq < 0.62 * deg_enn)
+        # verdict de la partie
+        if g["win"]:
+            verd = "Victoire — " + (
+                "copie propre, contrat tenu."
+                if d <= cib["deaths"] else "gagnée malgré des morts "
+                "au-dessus du contrat : à surveiller.")
+            cls_v = "ok"
+        elif loterie:
+            qui = (", ".join(f"{x.get('championName', '?')} "
+                             f"{x.get('kills', 0)}/{x.get('deaths', 0)}"
+                             for x in effondres[:2])
+                   or f"{morts_eq} morts d'équipe")
+            verd = (f"Loterie certifiée — alliés effondrés ({qui}). "
+                    f"Ta copie dans la tempête : "
+                    f"{'top dégâts' if rang_deg == 1 else f'{rang_deg}ᵉ aux dégâts'}"
+                    f"{', le moins de morts' if moins_morts else ''}. "
+                    f"Rien à sauver côté bot.")
+            cls_v = "fog"
+        else:
+            verd = ("Perdable et perdue — pas d'effondrement allié "
+                    "flagrant : celle-là se travaille (replay, choix de "
+                    "fights, tempo des récalls).")
+            cls_v = "alerte"
+        hp = ""
+        if not dans_pool:
+            hp = (" <span class='chip-hp'>HORS POOL</span>")
+            fautes.append(
+                f"{g['heure']} — pick {pick}, hors protocole. Si ton "
+                f"titulaire était ban : le plan B officiel, c'est "
+                f"Vayne ou Tristana. Sinon, c'est une entorse.")
+        if pertes_consec >= 2 and not faute_stop:
+            faute_stop = True
+            fautes.append(
+                f"{g['heure']} — partie lancée après 2 défaites de "
+                f"suite : le stop-loss dit non, même calme, même sûr "
+                f"de toi. Il protège aussi de la file.")
+        if g["heure"] >= cf:
+            fautes.append(f"{g['heure']} — partie lancée après le "
+                          f"couvre-feu ({cf}).")
+        pertes_consec = 0 if g["win"] else pertes_consec + 1
+        if rang_deg == 1 and len(parties) > 1:
+            forces.append(f"top dégâts de ton équipe à {g['heure']}")
+        if moins_morts and not g["win"]:
+            forces.append(f"le moins de morts de l'équipe à {g['heure']}")
+
+        def lig(x):
+            toi = x.get("puuid") == moi.get("puuid")
+            st = " style='color:var(--gold);font-weight:600'" if toi else ""
+            return (f"<tr{st}><td>{x.get('championName', '?')}"
+                    f"{' ←toi' if toi else ''}</td>"
+                    f"<td class='mono'>{x.get('kills', 0)}/"
+                    f"{x.get('deaths', 0)}/{x.get('assists', 0)}</td>"
+                    f"<td class='mono'>{cs_de(x)}</td>"
+                    f"<td class='mono'>"
+                    f"{x.get('totalDamageDealtToChampions', 0) / 1000:.1f}k"
+                    f"</td></tr>")
+
+        res_t = "VICTOIRE" if g["win"] else "DÉFAITE"
+        cartes.append(f"""<div class="panneau pg">
+<p class="pg-t"><b class="{'t-ok' if g['win'] else 't-ko'}">{res_t}</b>
+ · {g['heure']} · {g['duree'] // 60}:{g['duree'] % 60:02d} · {pick}{hp}
+ <span class="mono n">{k}/{d}/{a} · {csm} cs/min ·
+ {deg / 1000:.1f}k dég</span></p>
+<div class="deux-t"><table><tr><th>Ton équipe · {morts_eq} morts</th>
+<th>KDA</th><th>CS</th><th>Dég</th></tr>
+{''.join(lig(x) for x in g['allies'])}</table>
+<table><tr><th>En face</th><th>KDA</th><th>CS</th><th>Dég</th></tr>
+{''.join(lig(x) for x in g['face'])}</table></div>
+<p class="verd v-{cls_v}">{verd}</p></div>""")
+        texte.append(
+            f"— {g['heure']} {res_t} {g['duree'] // 60}min · {pick} "
+            f"{k}/{d}/{a} · {csm}cs/min · {deg / 1000:.0f}k dég · "
+            f"équipe {morts_eq} morts"
+            + (" · LOTERIE" if loterie else "")
+            + (" · HORS POOL" if not dans_pool else ""))
+
+    # le mot du coach, composé cas par cas
+    mots = []
+    if not parties:
+        mots.append("Aucune partie aujourd'hui — bilan vide, repos "
+                    "mérité ou journée off.")
+    else:
+        if p_ and not v:
+            mots.append(f"Session rouge ({v}V·{p_}D). Avant de douter, "
+                        f"lis les verdicts : la part de loterie et ta "
+                        f"part à toi y sont séparées, chiffres à "
+                        f"l'appui.")
+        elif v and not p_:
+            mots.append(f"Session parfaite ({v}V·{p_}D). Savoure, "
+                        f"dors, ne relance pas « une dernière ».")
+        else:
+            mots.append(f"Session mitigée ({v}V·{p_}D) — normal, c'est "
+                        f"le quotidien d'un climb.")
+        lot_n = sum(1 for c in cartes if "Loterie certifiée" in c)
+        if lot_n:
+            mots.append(f"{lot_n} défaite(s) sur {p_} porte(nt) le "
+                        f"tampon loterie — alliés effondrés, rien à "
+                        f"corriger côté bot.")
+        contrats = sum(1 for g in parties
+                       if g["moi"].get("deaths", 0) <= cib["deaths"] + 0.6)
+        mots.append(f"Contrat morts tenu sur {contrats}/{len(parties)} "
+                    f"parties" + (" — la copie individuelle est propre."
+                                  if contrats == len(parties) else "."))
+        mots.append("Fautes de protocole : " + (f"{len(fautes)} (détail "
+                    f"ci-dessous) — c'est là que vivent tes LP perdus "
+                    f"évitables." if fautes else "aucune. Chapeau."))
+    rd = rush_dep or {}
+    if rank and rd.get("abs") is not None:
+        cur = abs_lp(rank.get("tier", ""), rank.get("rank", ""),
+                     rank.get("leaguePoints", 0))
+        if cur is not None:
+            dl = cur - rd["abs"]
+            mots.append(f"Campagne : {'+' if dl >= 0 else ''}{dl} LP "
+                        f"depuis le départ. La prochaine session part "
+                        f"de là, de rien d'autre.")
+    rapport = (f"RAPPORT DE SESSION — {aujourd} · {v}V·{p_}D\n"
+               + "\n".join(texte) + "\nFautes : "
+               + ("; ".join(fautes) if fautes else "aucune")
+               + "\n(colle ce bloc à Claude pour l'analyse approfondie)")
+    f_html = ("".join(f"<p class='fa'>✗ {f}</p>" for f in fautes)
+              or "<p class='fo'>✓ Zéro faute de protocole.</p>")
+    fo_html = ("".join(f"<p class='fo'>✓ {f}</p>"
+                       for f in sorted(set(forces)))
+               or "<p class='n'>—</p>")
+    return f"""<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bilan de session — Autopsie</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap');
+:root {{ --abyss:{C['abyss']}; --panel:{C['panel']}; --line:{C['line']};
+  --bone:{C['bone']}; --fog:{C['fog']}; --gold:{C['gold']};
+  --teal:{C['teal']}; --blood:{C['blood']}; }}
+* {{ box-sizing:border-box; }}
+body {{ margin:0; background:var(--abyss); color:var(--bone);
+  font:14.5px/1.5 Inter, system-ui, sans-serif; padding:18px 20px 50px; }}
+main {{ max-width:1100px; margin:0 auto; }}
+.topbar {{ display:flex; align-items:center; gap:16px;
+  margin-bottom:16px; }}
+.brand {{ font:700 15px "Space Grotesk",system-ui,sans-serif;
+  letter-spacing:.06em; }} .brand b {{ color:var(--gold); }}
+.t-etat {{ color:var(--blood); font:600 11px Inter,sans-serif;
+  text-transform:uppercase; letter-spacing:.16em; }}
+h1 {{ font:700 30px "Space Grotesk",system-ui,sans-serif;
+  margin:0 0 14px; }} h1 b {{ color:var(--gold); }}
+h2 {{ font:700 11px Inter,sans-serif; text-transform:uppercase;
+  letter-spacing:.18em; color:var(--fog); margin:0 0 10px; }}
+.mono {{ font-family:"JetBrains Mono",Consolas,monospace; }}
+.n {{ color:var(--fog); font-size:12px; }}
+.panneau {{ background:var(--panel); border:1px solid var(--line);
+  border-radius:14px; padding:16px 18px; margin-bottom:14px; }}
+.deux {{ display:grid; grid-template-columns:1fr 1fr; gap:14px; }}
+@media (max-width:900px) {{ .deux {{ grid-template-columns:1fr; }} }}
+.mot p {{ margin:7px 0; font-size:15px; line-height:1.55; }}
+.fa {{ color:var(--blood); margin:6px 0; font-size:13.5px; }}
+.fo {{ color:var(--teal); margin:6px 0; font-size:13.5px; }}
+.pg-t {{ margin:0 0 10px; font-size:15px; }}
+.t-ok {{ color:var(--teal); }} .t-ko {{ color:var(--blood); }}
+.chip-hp {{ font:700 9px "Space Grotesk",sans-serif;
+  letter-spacing:.12em; border:1px solid var(--blood);
+  color:var(--blood); padding:2px 6px; border-radius:4px; }}
+.deux-t {{ display:grid; grid-template-columns:1fr 1fr; gap:12px; }}
+@media (max-width:860px) {{ .deux-t {{ grid-template-columns:1fr; }} }}
+table {{ width:100%; border-collapse:collapse; font-size:12.5px; }}
+th {{ text-align:left; color:var(--fog); font-weight:600;
+  font-size:10.5px; text-transform:uppercase; letter-spacing:.08em;
+  padding:3px 6px; border-bottom:1px solid var(--line); }}
+td {{ padding:3px 6px; border-bottom:1px solid
+  rgba(43,43,74,.45); }}
+.verd {{ margin:10px 0 0; font-size:13.5px; line-height:1.5;
+  border-left:3px solid var(--line); padding-left:10px; }}
+.v-ok {{ border-color:var(--teal); }}
+.v-fog {{ border-color:var(--fog); color:var(--fog); }}
+.v-alerte {{ border-color:var(--blood); }}
+textarea {{ width:100%; height:130px; background:#101024;
+  color:var(--fog); border:1px solid var(--line); border-radius:9px;
+  font:12px "JetBrains Mono",monospace; padding:10px; }}
+button {{ background:none; border:1px solid var(--teal);
+  color:var(--teal); font:600 12px Inter,sans-serif; padding:7px 14px;
+  border-radius:8px; cursor:pointer; margin-top:8px; }}
+button:hover {{ background:rgba(61,223,168,.1); }}
+</style></head><body><main>
+<div class="topbar"><span class="brand">AUTOPSIE<b>.</b></span>
+<span class="t-etat">● Bilan de session · {aujourd}</span></div>
+<h1>{v}V · {p_}D <b>— le bilan du coach</b></h1>
+<div class="panneau mot"><h2>Le mot du coach</h2>
+{''.join(f"<p>{m}</p>" for m in mots)}</div>
+<div class="deux">
+<div class="panneau"><h2>Fautes de protocole</h2>{f_html}</div>
+<div class="panneau"><h2>Ce que tu as bien fait</h2>{fo_html}</div>
+</div>
+{''.join(cartes)}
+<div class="panneau"><h2>Pour l'avis approfondi de Claude</h2>
+<textarea id="rap" readonly>{rapport}</textarea>
+<button id="cbtn" type="button" onclick="copier()">Copier le rapport
+</button>
+<span class="n"> puis colle-le dans votre conversation.</span></div>
+<script>
+function copier() {{
+  var t = document.getElementById("rap");
+  var fini = function () {{
+    document.getElementById("cbtn").textContent = "Copié ✓";
+  }};
+  if (navigator.clipboard) {{
+    navigator.clipboard.writeText(t.value).then(fini, function () {{
+      t.select(); document.execCommand("copy"); fini();
+    }});
+  }} else {{ t.select(); document.execCommand("copy"); fini(); }}
+}}
+</script>
+</main></body></html>"""
+
+
+# ----------------------------------------------------------------------------
 # Mode coach : pings horaires, stop-loss, assistant champ select
 # ----------------------------------------------------------------------------
 def coach(cfg, sync_min=5):
@@ -4004,6 +4315,30 @@ def coach(cfg, sync_min=5):
                         - derniere["duration"] * 1000 > 40 * 60000):
                     generer_mot(conn, cfg, "fin de session détectée "
                                 "(40 minutes sans nouvelle partie)")
+            # 2 bis — bouton « Fin de session » pressé ?
+            if DEMANDES_UI.get("fin_session"):
+                DEMANDES_UI["fin_session"] = False
+                print("   Fin de session — je prépare le bilan…")
+                try:
+                    sync(conn, dict(cfg, count=10), verbose=False)
+                except Exception:
+                    pass
+                try:
+                    parties_s = collecte_session(conn, cfg)
+                    rows_b = fetch_rows(conn)
+                    cib_b = cibles_pour(
+                        role_principal(rows_b),
+                        (meta_get(conn, "rank") or {}).get("tier"))
+                    (BASE / "bilan.html").write_text(
+                        rendu_bilan(parties_s, cib_b, pool_auto(rows_b),
+                                    meta_get(conn, "rank"),
+                                    meta_get(conn, "rush_depart")),
+                        encoding="utf-8")
+                    definir_vue("bilan")
+                    print("   Bilan prêt — la fenêtre bascule.")
+                except Exception as e:
+                    print(f"   (bilan impossible : {e})")
+
             # 2 ter — le compte connecté a-t-il changé ? (multi-comptes)
             if tick % 30 == 0:
                 c_lcu = lcu_compte(cfg)
