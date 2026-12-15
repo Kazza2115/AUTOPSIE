@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.6.0"
+__version__ = "1.6.1"
 
 import base64
 import json
@@ -1285,6 +1285,84 @@ def stats_jour(rows, agg, campagne, cib):
 </div>"""
 
 
+def panneau_campagne_stats(rows, campagne, rank, pool):
+    """Depuis le départ du rush : LP, bilan, détail par champion — le
+    vrai suivi de l'objectif de compte, depuis le premier jour."""
+    rd = (campagne or {}).get("rush_depart") or {}
+    if not rd.get("date"):
+        return ""
+    try:
+        d0 = date.fromisoformat(rd["date"])
+    except Exception:
+        return ""
+    rr = [r for r in rows if r["day"] >= d0]
+    if not rr:
+        return ""
+    v = sum(1 for r in rr if r["win"])
+    p_ = len(rr) - v
+    wr = round(100 * v / len(rr))
+    wr_c = C["teal"] if wr >= 55 else C["blood"] if wr < 48 else C["bone"]
+    cur_abs = (abs_lp(rank.get("tier", ""), rank.get("rank", ""),
+                      rank.get("leaguePoints", 0)) if rank else None)
+    lp_txt, lp_c = "—", C["fog"]
+    if cur_abs is not None and rd.get("abs") is not None:
+        d_lp = cur_abs - rd["abs"]
+        lp_txt = f"{'+' if d_lp >= 0 else ''}{d_lp}"
+        lp_c = C["teal"] if d_lp >= 0 else C["blood"]
+    nj = max(1, (date.today() - d0).days + 1)
+    jmap = (campagne or {}).get("jours_abs") or {}
+    cles = sorted(k for k in jmap if k >= rd["date"])
+    best_txt = "—"
+    if cles:
+        sauts = []
+        if rd.get("abs") is not None:
+            sauts.append((jmap[cles[0]] - rd["abs"], cles[0]))
+        sauts += [(jmap[b] - jmap[a], b) for a, b in zip(cles, cles[1:])]
+        if sauts:
+            m, mj = max(sauts)
+            best_txt = (f"{'+' if m >= 0 else ''}{m} LP "
+                        f"({date.fromisoformat(mj).strftime('%d.%m')})")
+    cstats = {}
+    for r in rr:
+        n, w = cstats.get(r["champion"], (0, 0))
+        cstats[r["champion"]] = (n + 1, w + r["win"])
+    lignes = []
+    for c_, (n, w) in sorted(cstats.items(), key=lambda kv: -kv[1][0]):
+        wrc = round(100 * w / n)
+        cc = (C["teal"] if wrc >= 55 else
+              C["blood"] if wrc < 48 else C["bone"])
+        dans = c_ in pool["tit"] or c_ in pool["situ"]
+        marque = ("" if dans else
+                  f" <span style='color:{C['blood']};font-size:10px'>"
+                  f"HORS POOL</span>")
+        lignes.append(
+            f"<tr><td class='cell-champ'>{img_champ(c_)}<span>{c_}{marque}"
+            f"</span></td><td>{n}</td><td>{w}V·{n - w}D</td>"
+            f"<td class='mono' style='color:{cc}'>{wrc}%</td></tr>")
+    dep_aff = d0.strftime("%d.%m")
+    return f"""<div class="panneau" style="margin-bottom:16px">
+<h2>Depuis le départ du rush — le {dep_aff}</h2>
+<div class="grille-kpi" style="margin-bottom:12px">
+  <div class='carte'><p class='k-l'>LP gagnés</p>
+    <p class='k-v' style='color:{lp_c}'>{lp_txt}</p>
+    <p class='k-c'>départ : {rd.get('txt', '?')}</p></div>
+  <div class='carte'><p class='k-l'>Bilan</p>
+    <p class='k-v' style='color:{wr_c}'>{v}V · {p_}D</p>
+    <p class='k-c'>{wr} % sur {len(rr)} parties</p></div>
+  <div class='carte'><p class='k-l'>Rythme</p>
+    <p class='k-v'>{fnum(len(rr) / nj)}</p>
+    <p class='k-c'>parties / jour · {nj} j de campagne</p></div>
+  <div class='carte'><p class='k-l'>Meilleure journée</p>
+    <p class='k-v' style='font-size:19px'>{best_txt}</p>
+    <p class='k-c'>mesurée au rang</p></div>
+</div>
+<table><tr><th>Champion</th><th>P.</th><th>Bilan</th><th>WR</th></tr>
+{''.join(lignes)}</table>
+<p class="note">Ce tableau ne compte que les parties depuis le {dep_aff} —
+ta campagne, rien d'autre.</p>
+</div>"""
+
+
 def panneau_rush(rank, campagne, agg):
     """Le plan de rush de fin de saison, chiffré en direct depuis le rang."""
     r = rush_cfg()
@@ -1960,6 +2038,7 @@ footer {{ color:var(--fog); font-size:12.5px; margin-top:26px; }}
 </section>
 
 <section class="vue" id="vue-campagne">
+{panneau_campagne_stats(rows, campagne, rank, pool)}
 <div class="panneau" style="margin-bottom:16px"><h2>La progression — LP jour par jour</h2>
   {lp_graph}</div>
 
