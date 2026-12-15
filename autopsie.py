@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.6.4"
+__version__ = "1.6.5"
 
 import base64
 import json
@@ -162,7 +162,8 @@ def load_config(reset_key: bool = False) -> dict:
                 print("Clé API Riot — gratuite sur https://developer.riotgames.com")
                 print("   Conseil : demande la « PERSONAL API KEY » (Register")
                 print("   Product → Personal API Key) : elle n'expire JAMAIS.")
-                cfg["api_key"] = input("Clé (RGAPI-…) : ").strip()
+                cfg["api_key"] = (input("Clé (RGAPI-…) : ")
+                                  .strip().strip('"').strip("'"))
     cfg.setdefault("count", 40)
     CONFIG_PATH.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
     return cfg
@@ -326,7 +327,7 @@ puis ton dashboard s'ouvrira ici même.</p>
     if besoin_id and "#" in reponses.get("riot", ""):
         cfg["riot_id"], cfg["tag_line"] = reponses["riot"].strip().split("#", 1)
     if besoin_cle and reponses.get("cle"):
-        cfg["api_key"] = reponses["cle"].strip()
+        cfg["api_key"] = reponses["cle"].strip().strip('"').strip("'")
     if besoin_plan:
         if reponses.get("plan", "standard") == "perso":
             typ = {"1": "palier", "2": "record",
@@ -444,7 +445,7 @@ def entretien(cfg, force=False):
 def riot_get(url: str, key: str):
     time.sleep(RATE_SLEEP)
     req = urllib.request.Request(url, headers={
-        "X-Riot-Token": key,
+        "X-Riot-Token": (key or "").strip().strip('"').strip("'"),
         "User-Agent": "Autopsie/1.3 (coach perso; "
                       "+https://github.com/Kazza2115/autopsie)",
         "Accept": "application/json",
@@ -460,6 +461,15 @@ def riot_get(url: str, key: str):
                 print(f"   … limite de débit, pause {wait}s")
                 time.sleep(wait + 1)
                 continue
+            if e.code == 400:
+                raise ApiKeyError(
+                    f"Riot a répondu 400 (requête invalide) sur "
+                    f"{urllib.parse.urlparse(url).netloc}. En général : "
+                    f"clé mal collée dans config.json (espaces, "
+                    f"guillemets en trop) ou identifiant abîmé. Relance "
+                    f"l'appli : elle rouvre l'accueil pour recoller la "
+                    f"clé proprement."
+                )
             if e.code in (401, 403):
                 raise ApiKeyError(
                     f"Riot a refusé la clé ({e.code}) sur "
@@ -4172,10 +4182,25 @@ def main():
                 "SELECT COUNT(*) FROM matches").fetchone()[0] == 0
             try:
                 sync(conn0, cfg)
+            except ApiKeyError as e:
+                # Clé morte ou abîmée → on rouvre l'accueil pour la
+                # remplacer, puis on retente UNE fois. Jamais de crash.
+                print(f"\n[!] {e}")
+                print("    Je rouvre l'accueil pour remplacer la clé…")
+                try:
+                    if accueil_web(cfg, besoin_id=False, besoin_cle=True,
+                                   besoin_plan=False):
+                        sync(conn0, cfg)
+                except Exception as e2:
+                    print(f"    (toujours bloqué : {e2} — l'appli démarre "
+                          f"quand même, corrige la clé puis relance)")
             except RuntimeError as e:
                 # Jamais bloquer le démarrage : on explique, on continue,
                 # la boucle du coach réessaiera.
                 print(f"\n[!] Synchro refusée : {e}")
+            except (urllib.error.HTTPError, urllib.error.URLError) as e:
+                print(f"\n[!] Synchro impossible pour l'instant : {e} — "
+                      f"l'appli démarre quand même et réessaiera.")
             n_base = conn0.execute(
                 "SELECT COUNT(*) FROM matches").fetchone()[0]
             if premiere or (n_base < 150
