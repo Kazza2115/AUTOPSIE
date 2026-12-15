@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.5.1"
+__version__ = "1.6.0"
 
 import base64
 import json
@@ -2029,6 +2029,24 @@ images Riot/CommunityDragon · non affilié à Riot Games.</footer>
 # ----------------------------------------------------------------------------
 def toast(titre: str, texte: str):
     print(f"\n[PING] {titre} — {texte}")
+    bas = titre.lower()
+    if any(k in bas for k in ("stop", "défaite", "couvre-feu", "budget",
+                              "clé api")):
+        genre = "stop"
+    elif any(k in bas for k in ("briefing", "mot pour toi",
+                                "compte détecté")):
+        genre = "ok"
+    else:
+        genre = "info"
+    _NOTIF_SEQ["n"] += 1
+    NOTIFS_UI.append({"id": _NOTIF_SEQ["n"], "titre": titre, "txt": texte,
+                      "genre": genre, "t": time.time()})
+    del NOTIFS_UI[:-30]
+    # La fenêtre de l'appli affiche les alertes elle-même. La bulle
+    # Windows ne sert plus que de filet de secours quand la fenêtre
+    # est fermée (sinon un STOP raté = des LP perdus).
+    if time.time() - DERNIER_POLL["t"] < 30:
+        return
     if sys.platform != "win32":
         return
     t1 = titre.replace('"', "'")
@@ -2114,6 +2132,9 @@ def charger_champions() -> dict:
 VUE_UI = {"nom": "dashboard"}
 PAGES_UI = {"dashboard": "autopsie.html", "conseil": "conseil.html",
             "ingame": "ingame.html"}
+NOTIFS_UI = []                 # les alertes, affichées PAR la fenêtre
+_NOTIF_SEQ = {"n": 0}
+DERNIER_POLL = {"t": 0.0}      # dernier signe de vie de la fenêtre
 
 
 def definir_vue(nom):
@@ -2143,14 +2164,56 @@ html,body { margin:0; height:100%; background:var(--abyss); }
 #pill { color:var(--fog); letter-spacing:.04em; }
 #cadre { border:0; width:100%; height:calc(100% - 39px); display:block;
   background:var(--abyss); }
+#toasts { position:fixed; top:46px; right:12px; width:330px; z-index:50;
+  display:flex; flex-direction:column; gap:8px; pointer-events:none; }
+.tst { background:var(--panel); border:1px solid var(--line);
+  border-left:3px solid var(--gold); border-radius:10px;
+  padding:10px 30px 11px 13px; position:relative; pointer-events:auto;
+  box-shadow:0 14px 34px -14px rgba(0,0,0,.65);
+  animation:tin .25s ease; font:13px/1.45 system-ui,sans-serif;
+  color:var(--bone); }
+.tst.ok { border-left-color:var(--teal); }
+.tst.stop { border-left-color:var(--blood); }
+.tst b { display:block; font-size:13px; margin-bottom:2px; }
+.tst p { margin:0; color:var(--fog); font-size:12px; }
+.tst .x { position:absolute; top:6px; right:9px; cursor:pointer;
+  color:var(--fog); font-size:14px; }
+.tst .x:hover { color:var(--bone); }
+.tst.fade { opacity:0; transform:translateX(12px);
+  transition:all .4s ease; }
+@keyframes tin { from { opacity:0; transform:translateX(16px); }
+  to { opacity:1; transform:none; } }
 </style></head><body>
 <div id="barre">
   <span id="brand" title="Revenir au dashboard">AUTOPSIE<b>.</b></span>
   <span><span class="dot" id="dot"></span><span id="pill">…</span></span>
 </div>
 <iframe id="cadre" src="/page/dashboard"></iframe>
+<div id="toasts"></div>
 <script>
-var vue = "dashboard", rev = 0, manuel = false;
+var vue = "dashboard", rev = 0, manuel = false, vus = {};
+function enleve(d) {
+  if (!d.parentNode) return;
+  d.className += " fade";
+  setTimeout(function () {
+    if (d.parentNode) d.parentNode.removeChild(d);
+  }, 450);
+}
+function montre(n) {
+  if (vus[n.id]) return;
+  vus[n.id] = 1;
+  if (Date.now() / 1000 - n.t > 120) return;  // reliquats d'avant
+  var d = document.createElement("div");
+  d.className = "tst " + (n.genre || "info");
+  var x = document.createElement("span");
+  x.className = "x"; x.textContent = "✕";
+  x.onclick = function () { enleve(d); };
+  var b = document.createElement("b"); b.textContent = n.titre;
+  var p = document.createElement("p"); p.textContent = n.txt;
+  d.appendChild(x); d.appendChild(b); d.appendChild(p);
+  document.getElementById("toasts").appendChild(d);
+  if (n.genre !== "stop") setTimeout(function () { enleve(d); }, 9000);
+}
 var libs = { dashboard: "En veille — dashboard",
              conseil: "CHAMP SELECT", ingame: "EN PARTIE" };
 function tic() {
@@ -2158,6 +2221,7 @@ function tic() {
   .then(function (e) {
     document.getElementById("pill").textContent = libs[e.vue] || e.vue;
     document.getElementById("dot").className = "dot " + e.vue;
+    (e.notifs || []).forEach(montre);
     var change = e.vue !== vue;
     var rafra = e.vue === "dashboard" && e.rev !== rev;
     if (change) manuel = false;
@@ -2253,11 +2317,13 @@ def serveur_ui(port_voulu=27315):
             if chemin == "/":
                 self._rep(200, "text/html", SHELL_UI.encode("utf-8"))
             elif chemin == "/etat":
+                DERNIER_POLL["t"] = time.time()
                 nom = VUE_UI["nom"]
                 f = BASE / PAGES_UI[nom]
                 rev = int(f.stat().st_mtime) if f.exists() else 0
                 self._rep(200, "application/json",
-                          json.dumps({"vue": nom, "rev": rev}).encode())
+                          json.dumps({"vue": nom, "rev": rev,
+                                      "notifs": NOTIFS_UI[-8:]}).encode())
             elif chemin.startswith("/page/"):
                 nom = chemin[6:]
                 if nom in PAGES_UI and (BASE / PAGES_UI[nom]).exists():
