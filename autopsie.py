@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.6.3"
+__version__ = "1.6.4"
 
 import base64
 import json
@@ -593,12 +593,27 @@ def sync(conn: sqlite3.Connection, cfg: dict, verbose: bool = True):
     tag_q = urllib.parse.quote(cfg["tag_line"])
 
     # Verrou anti-mélange : chaque base appartient à UN compte, point.
+    # Mais avant de refuser, le puuid tranche : si la base contient bien
+    # les données du compte actuel sous une vieille étiquette (séquelle
+    # du bug 1.5.x), on répare au lieu de bloquer.
     actuel = f"{cfg.get('riot_id', '')}#{cfg.get('tag_line', '')}"
     proprietaire = meta_get(conn, "riot_id")
     if proprietaire and proprietaire.lower() != actuel.lower():
-        raise RuntimeError(
-            f"cette base appartient à {proprietaire} — je refuse d'y "
-            f"mélanger les parties de {actuel}")
+        p_loc = meta_get(conn, "puuid")
+        acc_v = riot_get(f"https://{ROUTING}.api.riotgames.com/riot/"
+                         f"account/v1/accounts/by-riot-id/{name_q}/{tag_q}",
+                         key) or {}
+        if p_loc and acc_v.get("puuid") == p_loc:
+            meta_set(conn, "riot_id", actuel)
+            proprietaire = actuel
+            print(f"   Étiquette de la base corrigée → {actuel} "
+                  f"(les données étaient bien les siennes).")
+        else:
+            raise RuntimeError(
+                f"cette base appartient à {proprietaire} — je refuse d'y "
+                f"mélanger les parties de {actuel}. Ouvre le client LoL "
+                f"sur le bon compte et relance : l'appli suit le compte "
+                f"connecté.")
     if not proprietaire:
         meta_set(conn, "riot_id", actuel)
 
@@ -2558,6 +2573,61 @@ def activer_compte(cfg, g, t):
     return True
 
 
+def reparer_identite(cfg):
+    """Le puuid de la base principale est le juge de paix. Si
+    l'étiquette (riot_id) de autopsie.db ou config.json ne correspond
+    plus au vrai propriétaire — séquelle du bug 1.5.x, ou compte
+    renommé — on réaligne tout, automatiquement, avant de démarrer."""
+    chemin = BASE / "autopsie.db"
+    if not chemin.exists() or not cfg.get("api_key"):
+        return
+    try:
+        c = sqlite3.connect(chemin)
+        c.execute("CREATE TABLE IF NOT EXISTS meta("
+                  "key TEXT PRIMARY KEY, value TEXT)")
+
+        def lit(k):
+            r = c.execute("SELECT value FROM meta WHERE key=?",
+                          (k,)).fetchone()
+            return json.loads(r[0]) if r else None
+
+        stamp, puuid = lit("riot_id"), lit("puuid")
+        if not puuid:
+            c.close()
+            return
+        acc = riot_get(f"https://{ROUTING}.api.riotgames.com/riot/"
+                       f"account/v1/accounts/by-puuid/{puuid}",
+                       cfg["api_key"]) or {}
+        g, t = acc.get("gameName"), acc.get("tagLine")
+        if not (g and t):
+            c.close()
+            return
+        vrai = f"{g}#{t}"
+        if (stamp or "").lower() != vrai.lower():
+            c.execute("INSERT OR REPLACE INTO meta VALUES(?,?)",
+                      ("riot_id", json.dumps(vrai)))
+            c.commit()
+            print(f"   Réparation : autopsie.db appartient à {vrai} — "
+                  f"étiquette corrigée.")
+        c.close()
+        cfg_id = f"{cfg.get('riot_id', '')}#{cfg.get('tag_line', '')}"
+        if cfg_id.lower() != vrai.lower():
+            cfg["riot_id"], cfg["tag_line"] = g, t
+            try:
+                disque = json.loads(
+                    CONFIG_PATH.read_text(encoding="utf-8"))
+            except Exception:
+                disque = {}
+            disque["riot_id"], disque["tag_line"] = g, t
+            CONFIG_PATH.write_text(
+                json.dumps(disque, indent=2, ensure_ascii=False),
+                encoding="utf-8")
+            print(f"   Réparation : config.json réaligné sur le compte "
+                  f"principal {vrai}.")
+    except Exception as e:
+        print(f"   (vérification d'identité sautée : {e})")
+
+
 def live_game():
     """Live Client Data API du client de jeu (officielle, locale, lecture
     seule) : disponible uniquement pendant une partie."""
@@ -3770,7 +3840,16 @@ def regen(conn) -> Path:
 def coach(cfg, sync_min=5):
     rappel = cfg.setdefault("rappel_heure", "16:25")
     jours = cfg.setdefault("rappel_jours", [0, 1, 2, 3, 4])   # lun-ven
-    CONFIG_PATH.write_text(json.dumps(cfg, indent=2, ensure_ascii=False),
+    # On persiste les rappels dans le config DU DISQUE, jamais le cfg en
+    # mémoire : celui-ci peut porter un compte basculé (multi-comptes),
+    # et l'écrire ferait passer un smurf pour le compte principal.
+    try:
+        disque = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        disque = dict(cfg)
+    disque.setdefault("rappel_heure", rappel)
+    disque.setdefault("rappel_jours", jours)
+    CONFIG_PATH.write_text(json.dumps(disque, indent=2, ensure_ascii=False),
                            encoding="utf-8")
     rush = rush_cfg()
     champs = charger_champions()
@@ -4080,6 +4159,7 @@ def main():
     if "--coach" in args:
         i = args.index("--coach")
         mins = int(args[i + 1]) if i + 1 < len(args) and args[i + 1].isdigit() else 5
+        reparer_identite(cfg)
         compte_lcu = lcu_compte(cfg)
         if compte_lcu and activer_compte(cfg, *compte_lcu):
             print(f"\nCompte connecté dans le client : "
@@ -4090,7 +4170,12 @@ def main():
         try:
             premiere = conn0.execute(
                 "SELECT COUNT(*) FROM matches").fetchone()[0] == 0
-            sync(conn0, cfg)
+            try:
+                sync(conn0, cfg)
+            except RuntimeError as e:
+                # Jamais bloquer le démarrage : on explique, on continue,
+                # la boucle du coach réessaiera.
+                print(f"\n[!] Synchro refusée : {e}")
             n_base = conn0.execute(
                 "SELECT COUNT(*) FROM matches").fetchone()[0]
             if premiere or (n_base < 150
