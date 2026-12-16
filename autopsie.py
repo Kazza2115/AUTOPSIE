@@ -26,9 +26,10 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.12.0"
+__version__ = "1.12.1"
 
 import base64
+import html
 import json
 import random
 import sqlite3
@@ -2404,6 +2405,7 @@ PAGES_UI = {"dashboard": "autopsie.html", "conseil": "conseil.html",
 DEMANDES_UI = {"fin_session": False}   # le bouton « Fin de session »
 JOURNAL_UI = []                 # le journal de bord, affiché PAR la fenêtre
 SRV_UI = {"port": None, "ouverte": False}
+CFG_LIVE = {"ref": None}        # le cfg du moteur, pour les réglages à chaud
 
 
 def journal(txt):
@@ -2493,7 +2495,11 @@ html,body { margin:0; height:100%; background:var(--abyss); }
 .dot.ingame { background:var(--teal); }
 .dot.bilan { background:var(--blood); }
 #pill { color:var(--fog); letter-spacing:.04em; }
-#cpt { margin-left:auto; background:var(--abyss); color:var(--bone);
+#reg { margin-left:auto; background:none; border:1px solid var(--line);
+  color:var(--fog); border-radius:7px; font-size:14px; padding:3px 9px;
+  cursor:pointer; }
+#reg:hover { color:var(--bone); border-color:var(--gold); }
+#cpt { margin-left:10px; background:var(--abyss); color:var(--bone);
   border:1px solid var(--line); border-radius:7px;
   font:600 11px system-ui,sans-serif; padding:4px 8px;
   max-width:210px; cursor:pointer; }
@@ -2529,6 +2535,8 @@ html,body { margin:0; height:100%; background:var(--abyss); }
 <div id="barre">
   <span id="brand" title="Revenir au dashboard">AUTOPSIE<b>.</b></span>
   <span><span class="dot" id="dot"></span><span id="pill">…</span></span>
+  <button id="reg" type="button" title="Réglages — tout se
+règle ici, plus jamais dans config.json">⚙</button>
   <select id="cpt" title="Choisir le compte affiché (le moteur, lui,
 suit toujours le compte connecté dans le client)">
     <option value="auto">● en direct</option>
@@ -2595,6 +2603,10 @@ function chargeComptes() {
 }
 chargeComptes();
 setInterval(chargeComptes, 60000);
+document.getElementById("reg").onclick = function () {
+  manuel = true;
+  document.getElementById("cadre").src = "/page/reglages";
+};
 document.getElementById("cpt").onchange = function () {
   if (this.value === "auto") {
     manuel = false;
@@ -2722,6 +2734,98 @@ def reduire_console():
         pass
 
 
+def page_reglages():
+    """Le formulaire Réglages, prérempli depuis config.json (les clés
+    ne sont jamais réaffichées : vide = inchangée)."""
+    try:
+        d = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        d = {}
+    r = {**RUSH_DEFAUT, **(d.get("rush") or {})}
+    e = html.escape
+    pool_t = ", ".join(d.get("pool") or [])
+    situ_t = ", ".join(d.get("pool_situationnels") or [])
+    return f"""<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Réglages — Autopsie</title>
+<style>
+:root {{ --abyss:#131322; --panel:#1a1a2e; --line:#2b2b4a;
+  --bone:#f0eef8; --fog:#8d8aa8; --gold:#8b7bff; --teal:#3ddfa8; }}
+* {{ box-sizing:border-box; }}
+body {{ margin:0; background:var(--abyss); color:var(--bone);
+  font:14px/1.5 system-ui,sans-serif; padding:26px 18px 60px; }}
+main {{ max-width:620px; margin:0 auto; }}
+h1 {{ font:700 26px "Space Grotesk",system-ui,sans-serif; margin:0 0 4px; }}
+h1 b {{ color:var(--gold); }}
+.sous {{ color:var(--fog); margin:0 0 18px; font-size:12.5px; }}
+.bloc {{ background:var(--panel); border:1px solid var(--line);
+  border-radius:12px; padding:16px 18px; margin-bottom:14px; }}
+h2 {{ font:700 11px system-ui,sans-serif; text-transform:uppercase;
+  letter-spacing:.18em; color:var(--fog); margin:0 0 12px; }}
+label {{ display:block; color:var(--fog); font-size:12px; margin:10px 0 4px; }}
+input[type=text], input[type=password], input[type=time],
+input[type=number] {{ width:100%; background:#101024; color:var(--bone);
+  border:1px solid var(--line); border-radius:8px; padding:9px 11px;
+  font:13px "JetBrains Mono",Consolas,monospace; }}
+input:focus {{ outline:none; border-color:var(--gold); }}
+.deux {{ display:grid; grid-template-columns:1fr 1fr; gap:12px; }}
+.case {{ display:flex; align-items:center; gap:10px; margin:8px 0; }}
+.case input {{ width:18px; height:18px; accent-color:#8b7bff; }}
+.n {{ color:var(--fog); font-size:11.5px; }}
+button {{ width:100%; background:var(--gold); color:#131322; border:0;
+  border-radius:9px; padding:13px; font:700 14px system-ui,sans-serif;
+  cursor:pointer; margin-top:6px; }}
+a {{ color:var(--teal); }}
+</style></head><body><main>
+<h1>Réglages<b>.</b></h1>
+<p class="sous">Enregistrés dans config.json et appliqués à chaud —
+rien à relancer.</p>
+<form method="post" action="/reglages">
+<div class="bloc"><h2>Le rush</h2>
+<div class="deux">
+<div><label>Couvre-feu</label>
+<input type="time" name="couvre_feu" value="{e(str(r.get('couvre_feu', '20:30')))}"></div>
+<div><label>Rappel du bloc (semaine)</label>
+<input type="time" name="rappel_heure" value="{e(str(d.get('rappel_heure', '16:25')))}"></div>
+<div><label>Budget parties / jour (semaine)</label>
+<input type="number" name="budget_semaine" min="1" max="20"
+  value="{int(r.get('budget_semaine', 6))}"></div>
+<div><label>Budget week-end</label>
+<input type="number" name="budget_weekend" min="1" max="30"
+  value="{int(r.get('budget_weekend', 10))}"></div>
+</div></div>
+<div class="bloc"><h2>Le pool</h2>
+<label>Titulaires imposés (vide = détection automatique)</label>
+<input type="text" name="pool" placeholder="Jinx, Karthus"
+  value="{e(pool_t)}">
+<label>Situationnels</label>
+<input type="text" name="pool_situationnels" placeholder="Tristana, Vayne"
+  value="{e(situ_t)}">
+</div>
+<div class="bloc"><h2>Le Studio (bêta)</h2>
+<div class="case"><input type="checkbox" id="st" name="studio" value="1"
+  {"checked" if d.get("studio") else ""}>
+<label for="st" style="margin:0;color:var(--bone)">Clips vidéo des
+bascules via le client replay</label></div>
+<label>Clips maximum par autopsie</label>
+<input type="number" name="studio_clips_max" min="1" max="20"
+  value="{int(d.get('studio_clips_max', 8) or 8)}">
+</div>
+<div class="bloc"><h2>Les clés</h2>
+<label>Clé Riot (vide = inchangée)</label>
+<input type="password" name="api_key" placeholder="RGAPI-… (inchangée si vide)">
+<label>Clé Claude — revues et bilans rédigés (vide = inchangée)</label>
+<input type="password" name="claude_api_key"
+  placeholder="sk-ant-… (inchangée si vide)">
+<p class="n">Les clés ne sont jamais réaffichées ici. Pour retirer la
+clé Claude : tape exactement <b>aucune</b>.</p>
+</div>
+<button type="submit">Enregistrer</button>
+</form>
+</main></body></html>"""
+
+
 def serveur_ui(port_voulu=27315):
     """Démarre en arrière-plan le serveur de la fenêtre unique.
     Rend le port réellement utilisé."""
@@ -2743,6 +2847,30 @@ def serveur_ui(port_voulu=27315):
                 self.wfile.write(corps)
             except Exception:
                 pass
+
+        def do_POST(self):
+            if self.path.split("?")[0] == "/reglages":
+                try:
+                    taille = int(self.headers.get("Content-Length", 0))
+                    brut = self.rfile.read(taille).decode("utf-8")
+                    _poster_reglages(brut)
+                    self._rep(200, "text/html", (
+                        "<!doctype html><body style='background:#131322;"
+                        "color:#3ddfa8;font:16px system-ui;display:flex;"
+                        "align-items:center;justify-content:center;"
+                        "height:96vh'>Enregistré ✓"
+                        "<script>setTimeout(function(){window.location="
+                        "'/page/dashboard';},900);</script></body>"
+                    ).encode("utf-8"))
+                except Exception as e:
+                    self._rep(200, "text/html",
+                              (f"<body style='background:#131322;"
+                               f"color:#ff5d73;font:14px system-ui;"
+                               f"padding:40px'>Réglages non enregistrés"
+                               f" : {html.escape(str(e))}</body>"
+                               ).encode("utf-8"))
+            else:
+                self._rep(404, "text/plain", b"?")
 
         def do_GET(self):
             chemin = self.path.split("?")[0]
@@ -2825,6 +2953,9 @@ def serveur_ui(port_voulu=27315):
             elif chemin == "/page/demarrage":
                 self._rep(200, "text/html",
                           PAGE_DEMARRAGE.encode("utf-8"))
+            elif chemin == "/page/reglages":
+                self._rep(200, "text/html",
+                          page_reglages().encode("utf-8"))
             elif chemin.startswith("/clips/"):
                 mx = chemin.split("/")
                 sain = (len(mx) == 4 and ".." not in chemin
@@ -2850,6 +2981,65 @@ def serveur_ui(port_voulu=27315):
                               b"padding:40px'>Rien ici pour l'instant.")
             else:
                 self._rep(404, "text/plain", b"?")
+
+    def _poster_reglages(brut):
+        """Fusionne le formulaire Réglages dans config.json (disque)
+        ET dans le cfg vivant du moteur. Les clés vides restent
+        inchangées."""
+        q = urllib.parse.parse_qs(brut, keep_blank_values=True)
+
+        def un(k):
+            return (q.get(k) or [""])[0].strip()
+
+        try:
+            d = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            d = {}
+        r = {**RUSH_DEFAUT, **(d.get("rush") or {})}
+        if un("couvre_feu"):
+            r["couvre_feu"] = un("couvre_feu")
+        d["rush"] = r
+        if un("rappel_heure"):
+            d["rappel_heure"] = un("rappel_heure")
+        for k, lo, hi in (("budget_semaine", 1, 20),
+                          ("budget_weekend", 1, 30)):
+            try:
+                r[k] = min(hi, max(lo, int(un(k))))
+            except Exception:
+                pass
+        for k in ("pool", "pool_situationnels"):
+            vals = [x.strip() for x in un(k).split(",") if x.strip()]
+            if vals:
+                d[k] = vals
+            else:
+                d.pop(k, None)
+        d["studio"] = "studio" in q
+        try:
+            d["studio_clips_max"] = min(20, max(1, int(
+                un("studio_clips_max"))))
+        except Exception:
+            pass
+        if un("api_key"):
+            d["api_key"] = un("api_key").strip('"').strip("'")
+        cl = un("claude_api_key")
+        if cl.lower() == "aucune":
+            d.pop("claude_api_key", None)
+        elif cl:
+            d["claude_api_key"] = cl
+        CONFIG_PATH.write_text(
+            json.dumps(d, indent=2, ensure_ascii=False),
+            encoding="utf-8")
+        vif = CFG_LIVE.get("ref")
+        if isinstance(vif, dict):
+            for k in ("studio", "studio_clips_max", "api_key",
+                      "claude_api_key", "rappel_heure", "pool",
+                      "pool_situationnels", "rush"):
+                if k in d:
+                    vif[k] = d[k]
+                elif k in ("claude_api_key", "pool",
+                           "pool_situationnels"):
+                    vif.pop(k, None)
+        journal("Réglages enregistrés — appliqués à chaud.")
 
     class _Srv(socketserver.ThreadingTCPServer):
         allow_reuse_address = True
@@ -5679,6 +5869,7 @@ def main():
         mins = int(args[i + 1]) if i + 1 < len(args) and args[i + 1].isdigit() else 5
         # La fenêtre s'ouvre TOUT DE SUITE, sur le journal de démarrage —
         # tout se passe dans l'appli ; la console n'est que le moteur.
+        CFG_LIVE["ref"] = cfg
         port_ui0 = serveur_ui(int(cfg.get("port_ui", 27315) or 27315))
         definir_vue("demarrage")
         if ouvrir_fenetre_app(f"http://127.0.0.1:{port_ui0}/"):
