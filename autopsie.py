@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.10.0"
+__version__ = "1.10.1"
 
 import base64
 import json
@@ -2375,8 +2375,19 @@ def charger_champions() -> dict:
 # ----------------------------------------------------------------------------
 VUE_UI = {"nom": "dashboard"}
 PAGES_UI = {"dashboard": "autopsie.html", "conseil": "conseil.html",
-            "ingame": "ingame.html", "bilan": "bilan.html"}
+            "ingame": "ingame.html", "bilan": "bilan.html",
+            "demarrage": None}   # page générée, pas un fichier
 DEMANDES_UI = {"fin_session": False}   # le bouton « Fin de session »
+JOURNAL_UI = []                 # le journal de bord, affiché PAR la fenêtre
+SRV_UI = {"port": None, "ouverte": False}
+
+
+def journal(txt):
+    """Une ligne de journal : console + fenêtre de l'appli."""
+    print(txt)
+    JOURNAL_UI.append({"t": time.strftime("%H:%M:%S"),
+                       "txt": txt.strip()})
+    del JOURNAL_UI[:-200]
 NOTIFS_UI = []                 # les alertes, affichées PAR la fenêtre
 _NOTIF_SEQ = {"n": 0}
 DERNIER_POLL = {"t": 0.0}      # dernier signe de vie de la fenêtre
@@ -2384,6 +2395,56 @@ DERNIER_POLL = {"t": 0.0}      # dernier signe de vie de la fenêtre
 
 def definir_vue(nom):
     VUE_UI["nom"] = nom if nom in PAGES_UI else "dashboard"
+
+
+PAGE_DEMARRAGE = """<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Démarrage — Autopsie</title>
+<style>
+:root { --abyss:#131322; --panel:#1a1a2e; --line:#2b2b4a;
+  --bone:#f0eef8; --fog:#8d8aa8; --gold:#8b7bff; --teal:#3ddfa8; }
+body { margin:0; background:var(--abyss); color:var(--bone);
+  font:14px/1.5 system-ui,sans-serif; min-height:100vh; display:flex;
+  align-items:center; justify-content:center; }
+.boite { width:min(640px, 92vw); }
+h1 { font:700 30px "Space Grotesk",system-ui,sans-serif;
+  letter-spacing:.04em; margin:0 0 4px; text-align:center; }
+h1 b { color:var(--gold); }
+.sous { text-align:center; color:var(--fog); font-size:12.5px;
+  margin:0 0 18px; letter-spacing:.12em; text-transform:uppercase; }
+.pulse { display:inline-block; width:9px; height:9px; border-radius:50%;
+  background:var(--gold); margin-right:8px; animation:pp 1.1s infinite; }
+@keyframes pp { 0%,100% { opacity:.25; } 50% { opacity:1; } }
+#log { background:var(--panel); border:1px solid var(--line);
+  border-radius:12px; padding:14px 16px; max-height:46vh;
+  overflow-y:auto; font:12px "JetBrains Mono",Consolas,monospace; }
+#log p { margin:3px 0; color:var(--fog); }
+#log p:last-child { color:var(--bone); }
+#log .t { color:#4d4a6a; margin-right:8px; }
+.note { text-align:center; color:var(--fog); font-size:11.5px;
+  margin-top:12px; }
+</style></head><body><div class="boite">
+<h1>AUTOPSIE<b>.</b></h1>
+<p class="sous"><span class="pulse"></span>le moteur démarre</p>
+<div id="log"><p>…</p></div>
+<p class="note">Tout se passe ici — la console reste réduite, tu n'as
+jamais besoin de la lire. Le dashboard s'ouvrira tout seul.</p>
+<script>
+function maj() {
+  fetch("/journal").then(function (r) { return r.json(); })
+  .then(function (l) {
+    var d = document.getElementById("log");
+    d.innerHTML = l.map(function (x) {
+      return "<p><span class='t'>" + x.t + "</span>" +
+        x.txt.replace(/&/g, "&amp;").replace(/</g, "&lt;") + "</p>";
+    }).join("") || "<p>…</p>";
+    d.scrollTop = d.scrollHeight;
+  }).catch(function () {});
+}
+setInterval(maj, 800); maj();
+</script>
+</div></body></html>"""
 
 
 SHELL_UI = """<!doctype html>
@@ -2480,7 +2541,8 @@ function montre(n) {
 }
 var libs = { dashboard: "En veille — dashboard",
              conseil: "CHAMP SELECT", ingame: "EN PARTIE",
-             bilan: "BILAN DE SESSION" };
+             bilan: "BILAN DE SESSION",
+             demarrage: "DÉMARRAGE…" };
 document.getElementById("fin").onclick = function () {
   var b = this;
   b.disabled = true; b.textContent = "Bilan en cours…";
@@ -2711,14 +2773,26 @@ def serveur_ui(port_voulu=27315):
             elif chemin == "/etat":
                 DERNIER_POLL["t"] = time.time()
                 nom = VUE_UI["nom"]
-                f = BASE / PAGES_UI[nom]
-                rev = int(f.stat().st_mtime) if f.exists() else 0
+                fich = PAGES_UI.get(nom)
+                if fich:
+                    f = BASE / fich
+                    rev = int(f.stat().st_mtime) if f.exists() else 0
+                else:
+                    rev = len(JOURNAL_UI)
                 self._rep(200, "application/json",
                           json.dumps({"vue": nom, "rev": rev,
                                       "notifs": NOTIFS_UI[-8:]}).encode())
+            elif chemin == "/journal":
+                self._rep(200, "application/json",
+                          json.dumps(JOURNAL_UI[-60:],
+                                     ensure_ascii=False).encode("utf-8"))
+            elif chemin == "/page/demarrage":
+                self._rep(200, "text/html",
+                          PAGE_DEMARRAGE.encode("utf-8"))
             elif chemin.startswith("/page/"):
                 nom = chemin[6:]
-                if nom in PAGES_UI and (BASE / PAGES_UI[nom]).exists():
+                if (nom in PAGES_UI and PAGES_UI[nom]
+                        and (BASE / PAGES_UI[nom]).exists()):
                     self._rep(200, "text/html",
                               (BASE / PAGES_UI[nom]).read_bytes())
                 else:
@@ -2733,6 +2807,8 @@ def serveur_ui(port_voulu=27315):
         allow_reuse_address = True
         daemon_threads = True
 
+    if SRV_UI["port"]:
+        return SRV_UI["port"]
     srv = None
     for port in (port_voulu, 0):
         try:
@@ -2741,7 +2817,8 @@ def serveur_ui(port_voulu=27315):
         except OSError:
             continue
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv.server_address[1]
+    SRV_UI["port"] = srv.server_address[1]
+    return SRV_UI["port"]
 
 
 # ----------------------------------------------------------------------------
@@ -2867,8 +2944,8 @@ def reparer_identite(cfg):
             c.execute("INSERT OR REPLACE INTO meta VALUES(?,?)",
                       ("riot_id", json.dumps(vrai)))
             c.commit()
-            print(f"   Réparation : autopsie.db appartient à {vrai} — "
-                  f"étiquette corrigée.")
+            journal(f"Réparation : autopsie.db appartient à {vrai} — "
+                    f"étiquette corrigée.")
         c.close()
         cfg_id = f"{cfg.get('riot_id', '')}#{cfg.get('tag_line', '')}"
         if cfg_id.lower() != vrai.lower():
@@ -4521,15 +4598,13 @@ def coach(cfg, sync_min=5):
     champs = charger_champions()
     meta_j = charger_meta()
     tags_j = charger_tags()
-    print(f"   Cerveau Autopsie v{__version__}")
     port_ui = serveur_ui(int(cfg.get("port_ui", 27315) or 27315))
     url_ui = f"http://127.0.0.1:{port_ui}/"
-    print(f"   Fenêtre de l'appli : {url_ui} — dashboard, champ select "
-          f"et in-game basculent dedans, tout seuls.")
-    if ouvrir_fenetre_app(url_ui):
-        print("   (cette console, c'est le moteur — elle se réduit toute "
-              "seule, laisse-la vivre en arrière-plan)")
-        reduire_console()
+    journal(f"Fenêtre de l'appli : {url_ui}")
+    if not SRV_UI["ouverte"]:
+        if ouvrir_fenetre_app(url_ui):
+            SRV_UI["ouverte"] = True
+            reduire_console()
     conn = db_connect()
     noms_jours = ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"]
     print("— Mode coach actif —")
@@ -4648,10 +4723,11 @@ def coach(cfg, sync_min=5):
             # 2 bis — bouton « Fin de session » pressé ?
             if DEMANDES_UI.get("fin_session"):
                 DEMANDES_UI["fin_session"] = False
-                print("   Fin de session — je prépare le bilan…"
-                      + (" (analyse rédigée incluse : on prend le temps "
-                         "qu'il faut)" if (cfg.get("claude_api_key")
-                                           or "").strip() else ""))
+                journal("Fin de session — je prépare le bilan…"
+                        + (" (analyse rédigée incluse : on prend le "
+                           "temps qu'il faut)"
+                           if (cfg.get("claude_api_key") or "").strip()
+                           else ""))
                 try:
                     sync(conn, dict(cfg, count=10), verbose=False)
                 except Exception:
@@ -4917,13 +4993,21 @@ def main():
     if "--coach" in args:
         i = args.index("--coach")
         mins = int(args[i + 1]) if i + 1 < len(args) and args[i + 1].isdigit() else 5
+        # La fenêtre s'ouvre TOUT DE SUITE, sur le journal de démarrage —
+        # tout se passe dans l'appli ; la console n'est que le moteur.
+        port_ui0 = serveur_ui(int(cfg.get("port_ui", 27315) or 27315))
+        definir_vue("demarrage")
+        if ouvrir_fenetre_app(f"http://127.0.0.1:{port_ui0}/"):
+            SRV_UI["ouverte"] = True
+            reduire_console()
+        journal(f"Cerveau Autopsie v{__version__}")
+        journal("Vérification du compte et de la clé…")
         reparer_identite(cfg)
         compte_lcu = lcu_compte(cfg)
         if compte_lcu and activer_compte(cfg, *compte_lcu):
-            print(f"\nCompte connecté dans le client : "
-                  f"{compte_lcu[0]}#{compte_lcu[1]} — j'analyse celui-là. "
-                  f"Sa base est séparée : aucun mélange avec ton compte "
-                  f"principal.")
+            journal(f"Compte connecté dans le client : "
+                    f"{compte_lcu[0]}#{compte_lcu[1]} — j'analyse "
+                    f"celui-là (base séparée, aucun mélange).")
         conn0 = db_connect()
         try:
             premiere = conn0.execute(
@@ -4953,20 +5037,23 @@ def main():
                 "SELECT COUNT(*) FROM matches").fetchone()[0]
             if premiere or (n_base < 150
                             and not meta_get(conn0, "backfill_ok")):
-                print("\n" + ("Première installation — je remonte ton "
-                              "historique tout seul" if premiere else
-                              f"Base incomplète ({n_base} parties en mémoire)"
-                              f" — je finis de remonter ton historique") +
-                      " (~250 parties, quelques minutes, une seule fois). "
-                      "Va boire un café, le dashboard s'ouvrira quand tout "
-                      "est prêt…")
+                journal(("Première installation — je remonte ton "
+                         "historique tout seul" if premiere else
+                         f"Base incomplète ({n_base} parties) — je finis "
+                         f"de remonter ton historique")
+                        + " (~250 parties, quelques minutes, une seule "
+                          "fois)…")
                 try:
                     deep_sync(conn0, cfg, 250)
                     meta_set(conn0, "backfill_ok", 1)
+                    journal("Historique complet.")
                 except Exception as e:
-                    print(f"   (historique partiel : {e} — je reprendrai "
-                          f"là où j'en étais au prochain lancement)")
-            regen(conn0)   # la fenêtre unique du coach ouvrira là-dessus
+                    journal(f"Historique partiel ({e}) — je reprendrai "
+                            f"au prochain lancement.")
+            journal("Synchronisation terminée — je construis le "
+                    "dashboard…")
+            regen(conn0)
+            definir_vue("dashboard")
         except ApiKeyError as e:
             print(f"\n[!] {e}")
             sys.exit(1)
