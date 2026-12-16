@@ -13,3 +13,6 @@ dossier-coach.md
 build/
 dist/
 *.spec
+verdicts-vus.json
+bilan.html
+rapport-soiree.txt

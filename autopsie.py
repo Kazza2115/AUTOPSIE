@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.8.0"
+__version__ = "1.9.0"
 
 import base64
 import json
@@ -1281,6 +1281,87 @@ def briefing_html(rows, agg, rank, campagne, pool, cib):
             f"{corps}</details></div>")
 
 
+def pe_hero(rows, campagne, rank, pool):
+    """Le bandeau façon Pékin Express : blason actuel · cheval du rush
+    (art splash) · blason objectif — tout centré, lisible en 1 seconde."""
+    r = rush_cfg()
+    tier = (rank or {}).get("tier", "")
+    div = (rank or {}).get("rank", "")
+    lp = (rank or {}).get("leaguePoints", 0)
+    obj = (r.get("objectif") or "DIAMOND").upper()
+    cur = abs_lp(tier, div, lp) if tier else None
+    obj_abs = abs_lp(obj, "IV", 0)
+    rd = (campagne or {}).get("rush_depart") or {}
+    dep = rd.get("abs")
+    pct, rest = 0, "—"
+    if cur is not None and obj_abs:
+        rest = max(0, obj_abs - cur)
+        if dep is not None and obj_abs > dep:
+            pct = max(0, min(100,
+                             round(100 * (cur - dep) / (obj_abs - dep))))
+    try:
+        jrest = max(0, (date.fromisoformat(r.get("fin", "2027-01-06"))
+                        - date.today()).days)
+    except Exception:
+        jrest = "?"
+    sem = date.fromordinal(date.today().toordinal() - 7)
+    cheval, ch_l, best = None, "", (-1.0, -1)
+    for c_ in sorted(pool["tit"]):
+        rs = [x for x in rows if x["champion"] == c_]
+        if not rs:
+            continue
+        n, w = len(rs), sum(x["win"] for x in rs)
+        rw = [x for x in rs if x["day"] >= sem]
+        nw, ww = len(rw), sum(x["win"] for x in rw)
+        score = (ww / nw if nw >= 3 else w / n, n)
+        if score > best:
+            best, cheval = score, c_
+            ch_l = (f"{ww}V·{nw - ww}D cette semaine · "
+                    f"{round(100 * w / n)} % saison ({n} p.)")
+    if not cheval:
+        return ""
+
+    def blason(t):
+        return ("https://raw.communitydragon.org/latest/plugins/"
+                "rcp-fe-lol-static-assets/global/default/images/"
+                "ranked-emblem/emblem-" + t.lower() + ".png") if t else ""
+
+    art = (f"https://ddragon.leagueoflegends.com/cdn/img/champion/"
+           f"splash/{cheval}_0.jpg")
+    c_act = couleur_rang(tier) if tier else C["fog"]
+    c_obj = couleur_rang(obj)
+    dep_t = f" · départ : {rd.get('txt')}" if rd.get("txt") else ""
+    return f"""<div class="panneau pe">
+<div class="pe-g">
+  <div class="pe-b">
+    <img src="{blason(tier)}" alt=""
+      onerror="this.style.display='none'">
+    <p class="pe-rang" style="color:{c_act}">{TIERS_FR.get(tier, tier) or '—'} {DIVS_FR.get(div, '')}</p>
+    <p class="pe-lp mono">{lp} LP</p>
+    <p class="pe-s">aujourd'hui</p>
+  </div>
+  <div class="pe-ch">
+    <img class="pe-art" src="{art}" alt=""
+      onerror="this.style.visibility='hidden'">
+    <div class="pe-voile"></div>
+    <div class="pe-chin">
+      <p class="pe-chip">LE CHEVAL DU RUSH</p>
+      <p class="pe-nom">{cheval}</p>
+      <p class="pe-wrr">{ch_l}</p>
+    </div>
+  </div>
+  <div class="pe-b">
+    <img src="{blason(obj)}" alt="" onerror="this.style.display='none'">
+    <p class="pe-rang" style="color:{c_obj}">{TIERS_FR.get(obj, obj)} IV</p>
+    <p class="pe-lp mono">{rest} LP restants</p>
+    <p class="pe-s">objectif · J-{jrest}</p>
+  </div>
+</div>
+<div class="pe-bar"><i style="width:{pct}%"></i></div>
+<p class="pe-s" style="margin-top:7px">{pct} % du chemin parcouru{dep_t}</p>
+</div>"""
+
+
 def stats_jour(rows, agg, campagne, cib):
     """TES chiffres, en tête de page : la session du jour d'abord."""
     r = rush_cfg()
@@ -1681,6 +1762,28 @@ def rendu_html(rows, deaths, rank, agg, last_sync, campagne=None, demo=False,
 
     # Le verdict du coach ----------------------------------------------------
     verdicts = verdict_coach(rows, agg, pool, cib, rank, duos)
+    # Rotation : un verdict déjà affiché la veille passe derrière les
+    # neufs — le panneau change chaque jour, comme un vrai coach.
+    vus_p = BASE / "verdicts-vus.json"
+    try:
+        vus = json.loads(vus_p.read_text(encoding="utf-8"))
+    except Exception:
+        vus = {}
+    if vus.get("jour") != str(date.today()):
+        vus = {"jour": str(date.today()),
+               "veille": vus.get("titres", []), "titres": []}
+    deja = set(vus.get("veille", []))
+    verdicts = (sorted([x for x in verdicts if x[2] not in deja],
+                       key=lambda x: -x[0])
+                + sorted([x for x in verdicts if x[2] in deja],
+                         key=lambda x: -x[0]))
+    if not demo:
+        try:
+            vus["titres"] = [t for _, _, t, _ in verdicts[:3]]
+            vus_p.write_text(json.dumps(vus, ensure_ascii=False),
+                             encoding="utf-8")
+        except Exception:
+            pass
     v_html = []
     for i, (sev, cls, titre, texte) in enumerate(verdicts[:3]):
         chip = ("<span class='chip'>Chantier n°1</span>"
@@ -1960,6 +2063,36 @@ td .face, .cell-champ .face {{ width:26px; height:26px; border-radius:6px; }}
 .cc-barre {{ height:3px; background:var(--line); border-radius:2px;
   margin-top:7px; overflow:hidden; }}
 .cc-barre i {{ display:block; height:100%; border-radius:2px; }}
+.carte {{ text-align:center; }}
+.pe {{ text-align:center; margin-bottom:16px; }}
+.pe-g {{ display:grid; grid-template-columns:1fr 1.35fr 1fr; gap:14px;
+  align-items:stretch; }}
+@media (max-width:900px) {{ .pe-g {{ grid-template-columns:1fr; }} }}
+.pe-b {{ display:flex; flex-direction:column; align-items:center;
+  justify-content:center; padding:10px 6px; }}
+.pe-b img {{ height:84px; margin-bottom:6px;
+  filter:drop-shadow(0 8px 16px rgba(0,0,0,.5)); }}
+.pe-rang {{ margin:0; font:700 17px "Space Grotesk",system-ui,sans-serif; }}
+.pe-lp {{ margin:2px 0 0; font-size:22px; font-weight:600; }}
+.pe-s {{ margin:2px 0 0; color:var(--fog); font-size:11px;
+  text-transform:uppercase; letter-spacing:.14em; }}
+.pe-ch {{ position:relative; border-radius:12px; overflow:hidden;
+  border:1px solid var(--line); min-height:170px; background:#20203a;
+  display:flex; align-items:flex-end; justify-content:center; }}
+.pe-art {{ position:absolute; inset:0; width:100%; height:100%;
+  object-fit:cover; object-position:center 22%; }}
+.pe-voile {{ position:absolute; inset:0; background:linear-gradient(0deg,
+  rgba(19,19,34,.94) 8%, rgba(19,19,34,.25) 55%, rgba(19,19,34,.12)); }}
+.pe-chin {{ position:relative; padding:12px; width:100%; }}
+.pe-chip {{ margin:0; font:700 9px "Space Grotesk",system-ui,sans-serif;
+  letter-spacing:.16em; color:var(--gold); }}
+.pe-nom {{ margin:1px 0 0; font:700 27px "Space Grotesk",system-ui,
+  sans-serif; }}
+.pe-wrr {{ margin:2px 0 0; color:var(--bone); font-size:12.5px; }}
+.pe-bar {{ height:8px; background:var(--line); border-radius:5px;
+  margin-top:14px; overflow:hidden; }}
+.pe-bar i {{ display:block; height:100%; border-radius:5px;
+  background:linear-gradient(90deg, var(--gold), var(--teal)); }}
 .table-roule {{ max-height:520px; overflow:auto; }}
 .fd {{ display:flex; align-items:center; gap:10px; padding:8px 10px;
   border-left:3px solid transparent; border-radius:8px; margin:3px 0;
@@ -2066,6 +2199,8 @@ footer {{ color:var(--fog); font-size:12.5px; margin-top:26px; }}
 </div>
 
 <section class="vue vue-on" id="vue-jour">
+{pe_hero(rows, campagne, rank, pool)}
+
 {stats_jour(rows, agg, campagne, cib)}
 
 {panneau_rush(rank, campagne, agg)}
@@ -2822,6 +2957,29 @@ def verdict_coach(rows, agg, pool, cib, rank, duos=None):
                  "Joue (ou lance --deep 300) : les verdicts arrivent "
                  "dès ~10 parties en base.")]
     recents60 = rows[-60:]
+
+    # 0 — La journée d'hier : un verdict qui change chaque jour
+    hier = date.fromordinal(date.today().toordinal() - 1)
+    rh = [r for r in rows if r["day"] == hier]
+    if rh:
+        vh = sum(1 for r in rh if r["win"])
+        dh = len(rh) - vh
+        if vh > dh:
+            v.append((88, "bon",
+                      f"Hier : {vh}V·{dh}D — le momentum est réel",
+                      f"{len(rh)} partie(s), bilan positif. La recette "
+                      f"d'hier est la consigne d'aujourd'hui : mêmes "
+                      f"champions, mêmes horaires, même stop."))
+        elif dh > vh:
+            v.append((88, "mauvais",
+                      f"Hier : {vh}V·{dh}D — page tournée",
+                      f"Le rouge d'hier ne se rembourse pas en force : "
+                      f"il se dilue dans une session propre. Première "
+                      f"game du jour = la plus soignée, pool strict."))
+        else:
+            v.append((82, "info", f"Hier : {vh}V·{dh}D — équilibre",
+                      f"Ni rampe ni trou. C'est aujourd'hui qui fait la "
+                      f"différence : vise 3 victoires dans la fenêtre."))
 
     # 1 — Le chantier KPI : la cible la plus ratée des 20 dernières
     ecarts = []
@@ -3730,6 +3888,48 @@ def mot_du_coach_ia(cfg, dossier):
     return None
 
 
+PROMPT_BILAN = (
+    "Tu es LE COACH d'Autopsie. On te donne le rapport complet d'une "
+    "session SoloQ du joueur : chaque partie avec les scores des 10 "
+    "joueurs, ses contrats (morts, CS/min), les fautes de protocole "
+    "détectées, son rang et l'état de sa campagne. Écris L'ANALYSE DE "
+    "SESSION : 200 à 320 mots, en français, au tutoiement, direct, "
+    "chaleureux, zéro flatterie vide. Structure en 4 temps, sans "
+    "titres : 1) la lecture d'ensemble en deux phrases ; 2) le fil des "
+    "parties — ce que les chiffres prouvent (loteries vs parties "
+    "jouables, sa part à lui dans chaque), en citant des scores "
+    "précis ; 3) les fautes ET les bonnes choses, nommées sans "
+    "détour ; 4) LA prescription de la prochaine session, concrète et "
+    "vérifiable. Interdits : généralités, inventions, listes à "
+    "puces. Ne cite que des chiffres présents dans le rapport.")
+
+
+def bilan_ia(cfg, rapport):
+    """L'analyse rédigée de la session via l'API Anthropic. On prend le
+    temps qu'il faut : mieux vaut attendre qu'expédier."""
+    key = (cfg.get("claude_api_key") or "").strip()
+    if not key:
+        return None
+    corps = json.dumps({
+        "model": cfg.get("claude_model", "claude-haiku-4-5"),
+        "max_tokens": 700,
+        "system": PROMPT_BILAN,
+        "messages": [{"role": "user", "content": rapport}],
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.anthropic.com/v1/messages", data=corps,
+        headers={"x-api-key": key, "anthropic-version": "2023-06-01",
+                 "content-type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            rep = json.loads(resp.read().decode("utf-8"))
+        return ("".join(b.get("text", "")
+                        for b in rep.get("content", [])).strip() or None)
+    except Exception as e:
+        print(f"   (analyse IA indisponible : {e})")
+        return None
+
+
 def generer_mot(conn, cfg, motif):
     """Fabrique le dossier, demande le mot du coach, le stocke et prévient.
     Garde-fous : clé requise, 3 mots par jour maximum."""
@@ -3923,9 +4123,11 @@ def collecte_session(conn, cfg):
     return parties
 
 
-def rendu_bilan(parties, cib, pool, rank, rush_dep):
+def rendu_bilan(parties, cib, pool, rank, rush_dep, cfg=None):
     """Le bilan de session : verdict par partie, bulletin, fautes de
-    protocole, mot du coach — et le rapport à coller à Claude."""
+    protocole, mot du coach — et le rapport à coller à Claude. Avec une
+    clé Claude dans config.json, le mot devient une analyse rédigée
+    complète (on prend le temps qu'il faut)."""
     aujourd = date.today().strftime("%d.%m.%Y")
 
     def cs_de(p):
@@ -4060,6 +4262,22 @@ def rendu_bilan(parties, cib, pool, rank, rush_dep):
         mots.append(f"Contrat morts tenu sur {contrats}/{len(parties)} "
                     f"parties" + (" — la copie individuelle est propre."
                                   if contrats == len(parties) else "."))
+        if len(parties) >= 2:
+            m_seq = [g["moi"].get("deaths", 0) for g in parties]
+            c_seq = [round(cs_de(g["moi"]) / (g["duree"] / 60), 1)
+                     for g in parties]
+            fil = (f"Le fil de la session : morts "
+                   f"{'→'.join(str(x) for x in m_seq)}, CS/min "
+                   f"{'→'.join(str(x) for x in c_seq)} — ")
+            if c_seq[-1] < c_seq[0] - 0.8:
+                fil += ("le farm s'érode au fil des parties : signal de "
+                        "fatigue, raison de plus pour des sessions "
+                        "courtes.")
+            elif max(m_seq) <= cib["deaths"] + 1.5:
+                fil += "constance totale, aucune dérive d'une game à l'autre."
+            else:
+                fil += "pas de dérive nette d'une partie à l'autre."
+            mots.append(fil)
         mots.append("Fautes de protocole : " + (f"{len(fautes)} (détail "
                     f"ci-dessous) — c'est là que vivent tes LP perdus "
                     f"évitables." if fautes else "aucune. Chapeau."))
@@ -4081,6 +4299,37 @@ def rendu_bilan(parties, cib, pool, rank, rush_dep):
     fo_html = ("".join(f"<p class='fo'>✓ {f}</p>"
                        for f in sorted(set(forces)))
                or "<p class='n'>—</p>")
+    # L'analyse rédigée (si clé Claude) — la vraie, sur toute la session
+    analyse = None
+    if cfg and parties:
+        dossier = (rapport
+                   + (f"\nRang actuel : "
+                      f"{TIERS_FR.get((rank or {}).get('tier', ''), '?')} "
+                      f"{DIVS_FR.get((rank or {}).get('rank', ''), '')} "
+                      f"{(rank or {}).get('leaguePoints', 0)} LP"
+                      if rank else "")
+                   + f"\nPool rush : {', '.join(sorted(pool['tit']))}"
+                   + f"\nContrats : morts ≤ {fnum(cib['deaths'])}, "
+                     f"CS/min ≥ {fnum(cib['cs_min'])}")
+        analyse = bilan_ia(cfg, dossier)
+    if analyse:
+        bloc_mot = ("<div class=\"panneau mot\"><h2>L'analyse du coach"
+                    "</h2><p style=\"white-space:pre-line\">" + analyse
+                    + "</p></div>"
+                    + "<div class=\"panneau mot\"><h2>Les repères "
+                    "chiffrés</h2>"
+                    + "".join(f"<p>{m}</p>" for m in mots) + "</div>")
+    else:
+        astuce = ("" if not cfg
+                  or (cfg.get("claude_api_key") or "").strip()
+                  else "<p class='n'>Astuce : ajoute "
+                       "&quot;claude_api_key&quot; dans config.json et "
+                       "ce panneau devient une analyse rédigée sur "
+                       "mesure — sinon, colle le rapport ci-dessous à "
+                       "Claude dans votre conversation.</p>")
+        bloc_mot = ("<div class=\"panneau mot\"><h2>Le mot du coach</h2>"
+                    + "".join(f"<p>{m}</p>" for m in mots) + astuce
+                    + "</div>")
     return f"""<!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -4142,8 +4391,7 @@ button:hover {{ background:rgba(61,223,168,.1); }}
 <div class="topbar"><span class="brand">AUTOPSIE<b>.</b></span>
 <span class="t-etat">● Bilan de session · {aujourd}</span></div>
 <h1>{v}V · {p_}D <b>— le bilan du coach</b></h1>
-<div class="panneau mot"><h2>Le mot du coach</h2>
-{''.join(f"<p>{m}</p>" for m in mots)}</div>
+{bloc_mot}
 <div class="deux">
 <div class="panneau"><h2>Fautes de protocole</h2>{f_html}</div>
 <div class="panneau"><h2>Ce que tu as bien fait</h2>{fo_html}</div>
@@ -4318,7 +4566,10 @@ def coach(cfg, sync_min=5):
             # 2 bis — bouton « Fin de session » pressé ?
             if DEMANDES_UI.get("fin_session"):
                 DEMANDES_UI["fin_session"] = False
-                print("   Fin de session — je prépare le bilan…")
+                print("   Fin de session — je prépare le bilan…"
+                      + (" (analyse rédigée incluse : on prend le temps "
+                         "qu'il faut)" if (cfg.get("claude_api_key")
+                                           or "").strip() else ""))
                 try:
                     sync(conn, dict(cfg, count=10), verbose=False)
                 except Exception:
@@ -4332,7 +4583,8 @@ def coach(cfg, sync_min=5):
                     (BASE / "bilan.html").write_text(
                         rendu_bilan(parties_s, cib_b, pool_auto(rows_b),
                                     meta_get(conn, "rank"),
-                                    meta_get(conn, "rush_depart")),
+                                    meta_get(conn, "rush_depart"),
+                                    cfg=cfg),
                         encoding="utf-8")
                     definir_vue("bilan")
                     print("   Bilan prêt — la fenêtre bascule.")
