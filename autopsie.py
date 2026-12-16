@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.11.0"
+__version__ = "1.12.0"
 
 import base64
 import json
@@ -2613,7 +2613,8 @@ function tic() {
     document.getElementById("dot").className = "dot " + e.vue;
     (e.notifs || []).forEach(montre);
     var change = e.vue !== vue;
-    var rafra = e.vue === "dashboard" && e.rev !== rev;
+    var rafra = (e.vue === "dashboard" || e.vue === "review")
+                && e.rev !== rev;
     if (change) {
       manuel = false;
       document.getElementById("cpt").value = "auto";
@@ -2824,6 +2825,18 @@ def serveur_ui(port_voulu=27315):
             elif chemin == "/page/demarrage":
                 self._rep(200, "text/html",
                           PAGE_DEMARRAGE.encode("utf-8"))
+            elif chemin.startswith("/clips/"):
+                mx = chemin.split("/")
+                sain = (len(mx) == 4 and ".." not in chemin
+                        and mx[2].replace("_", "").isalnum()
+                        and mx[3].startswith("bascule-")
+                        and mx[3].endswith(".webm")
+                        and mx[3][8:-5].isdigit())
+                fch = (BASE / "clips" / mx[2] / mx[3]) if sain else None
+                if fch is not None and fch.exists():
+                    self._rep(200, "video/webm", fch.read_bytes())
+                else:
+                    self._rep(404, "text/plain", b"?")
             elif chemin.startswith("/page/"):
                 nom = chemin[6:]
                 if (nom in PAGES_UI and PAGES_UI[nom]
@@ -4761,8 +4774,7 @@ def analyser_profond(cfg, mid, puuid):
                 f["enjeu"], f["vide"] = "objectif imminent en jeu", False
     bascules = sorted((f for f in fights
                        if f["n"] >= 2 or abs(f["swing"]) >= 500),
-                      key=lambda f: -abs(f["swing"]))[:4]
-    bascules.sort(key=lambda f: f["debut"])
+                      key=lambda f: f["debut"])
 
     # le film : or d'équipe à 10 / 20 / fin + lane à 10
     def delta_a(minute):
@@ -4797,9 +4809,11 @@ def analyser_profond(cfg, mid, puuid):
             "morts": mes_morts, "vis": (vis or {}).get("championName")}
 
 
-def rendu_review(a, cfg=None):
-    """La page Autopsie Profonde d'une partie : le film, les bascules,
-    la carte, et la revue rédigée (clé Claude) ou le rapport à coller."""
+def rendu_review(a, cfg=None, clips=None):
+    """La page Autopsie Profonde d'une partie : le film, les bascules
+    (avec leurs clips vidéo si le Studio les a produits), la carte, et
+    la revue rédigée (clé Claude) ou le rapport à coller."""
+    clips_par = dict(clips or [])
     mm = lambda t: f"{t // 60000}:{(t // 1000) % 60:02d}"  # noqa: E731
     pk = lambda v: f"{'+' if v >= 0 else ''}{v / 1000:.1f}k"  # noqa: E731
     k_, d_, as_ = a["kda"]
@@ -4873,7 +4887,11 @@ def rendu_review(a, cfg=None):
             f" · <span style='color:{enj_c}'>{f['enjeu']}</span></p>"
             + (f"<p class='bsc-m'>{' · '.join(moi_l)}</p>" if moi_l
                else "")
-            + f"<p class='bsc-v'>{ligne_master(f)}</p></div></div>")
+            + f"<p class='bsc-v'>{ligne_master(f)}</p>"
+            + (f"<video controls preload='metadata' "
+               f"src='/clips/{a['mid']}/{clips_par[i]}'></video>"
+               if i in clips_par else "")
+            + "</div></div>")
         rap.append(f"- {mm(f['debut'])} {f['morts_eux']}v{f['morts_nous']}"
                    f" swing {pk(f['swing'])} · {f['enjeu']}"
                    + (" · il y meurt" if f["je_meurs"] else "")
@@ -4996,6 +5014,8 @@ h2 {{ font:700 11px Inter,sans-serif; text-transform:uppercase;
 .bsc-v {{ margin:6px 0 0; font-size:13.5px; line-height:1.55;
   color:var(--bone); border-left:3px solid var(--line);
   padding-left:9px; }}
+.bsc video {{ width:100%; border-radius:10px; margin-top:9px;
+  border:1px solid var(--line); background:#000; }}
 textarea {{ width:100%; height:120px; background:#101024;
   color:var(--fog); border:1px solid var(--line); border-radius:9px;
   font:12px "JetBrains Mono",monospace; padding:10px; }}
@@ -5034,6 +5054,171 @@ function copier() {{
 }}
 </script>
 </main></body></html>"""
+
+
+# ----------------------------------------------------------------------------
+# LE STUDIO (bêta dormante) : clips vidéo des bascules via le client
+# replay OFFICIEL (mêmes API que League Director, l'outil de Riot).
+# Activation : "studio": true dans config.json. Chaque étape journalise
+# — le premier test terrain se fait ensemble, à froid, hors session.
+# ----------------------------------------------------------------------------
+def studio_actif(cfg):
+    return bool(cfg.get("studio"))
+
+
+def lcu_req(cfg, methode, chemin, corps=None):
+    """Appel générique au client LoL (LCU, lockfile)."""
+    lf = trouver_lockfile(cfg)
+    if not lf:
+        raise RuntimeError("client LoL fermé (lockfile introuvable)")
+    parts = lf.read_text(encoding="utf-8", errors="ignore").split(":")
+    port, pwd = parts[2], parts[3]
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    auth = base64.b64encode(f"riot:{pwd}".encode()).decode()
+    data = json.dumps(corps).encode("utf-8") if corps is not None else None
+    req = urllib.request.Request(
+        f"https://127.0.0.1:{port}{chemin}", data=data, method=methode,
+        headers={"Authorization": f"Basic {auth}",
+                 "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=8, context=ctx) as r:
+        brut = r.read().decode("utf-8")
+    return json.loads(brut) if brut.strip() else {}
+
+
+def replay_api(methode, chemin, corps=None):
+    """L'API du client replay (port 2999, sans auth)."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    data = json.dumps(corps).encode("utf-8") if corps is not None else None
+    req = urllib.request.Request(
+        f"https://127.0.0.1:2999{chemin}", data=data, method=methode,
+        headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=8, context=ctx) as r:
+        brut = r.read().decode("utf-8")
+    return json.loads(brut) if brut.strip() else {}
+
+
+def studio_preparer_config(cfg):
+    """Active EnableReplayApi=1 dans game.cfg (une seule fois, avec
+    copie de sauvegarde). Rend True si c'est en place."""
+    lf = trouver_lockfile(cfg)
+    if not lf:
+        return False
+    gc = lf.parent / "Config" / "game.cfg"
+    if not gc.exists():
+        return False
+    txt = gc.read_text(encoding="utf-8", errors="ignore")
+    if "EnableReplayApi=1" in txt:
+        return True
+    gc.with_suffix(".cfg.autopsie-bak").write_text(txt, encoding="utf-8")
+    if "[General]" in txt:
+        txt = txt.replace("[General]", "[General]\nEnableReplayApi=1", 1)
+    else:
+        txt = "[General]\nEnableReplayApi=1\n" + txt
+    gc.write_text(txt, encoding="utf-8")
+    return True
+
+
+def studio_clips(cfg, a, dossier):
+    """Enregistre un clip par bascule significative (jusqu'à
+    studio_clips_max, 8 par défaut). Rend [(n° bascule, fichier)]."""
+    mid = a["mid"]
+    try:
+        gid = int(str(mid).split("_", 1)[1])
+    except Exception:
+        journal("Studio : identifiant de partie illisible.")
+        return []
+    if not studio_preparer_config(cfg):
+        journal("Studio : game.cfg introuvable — ouvre le client LoL "
+                "puis relance l'autopsie.")
+        return []
+    journal("Studio : Replay API activée dans game.cfg.")
+    try:
+        lcu_req(cfg, "POST", f"/lol-replays/v1/rofls/{gid}/download", {})
+    except Exception as e:
+        journal(f"Studio : demande de téléchargement — {e}")
+    pret = False
+    for _ in range(40):
+        try:
+            md = lcu_req(cfg, "GET", f"/lol-replays/v1/metadata/{gid}")
+            etat = (md or {}).get("state", "")
+            if etat == "watch":
+                pret = True
+                break
+            if etat == "incompatible":
+                break
+        except Exception:
+            pass
+        time.sleep(3)
+    if not pret:
+        journal("Studio : replay indisponible (pas encore prêt, ou "
+                "patch différent — les replays ne survivent pas aux "
+                "patchs).")
+        return []
+    journal("Studio : replay prêt — je lance le client replay…")
+    try:
+        lcu_req(cfg, "POST", f"/lol-replays/v1/rofls/{gid}/watch", {})
+    except Exception as e:
+        journal(f"Studio : lancement du replay refusé ({e}).")
+        return []
+    ok = False
+    for _ in range(60):
+        try:
+            replay_api("GET", "/replay/playback")
+            ok = True
+            break
+        except Exception:
+            time.sleep(3)
+    if not ok:
+        journal("Studio : l'API replay (port 2999) ne répond pas — "
+                "le replay s'est-il bien ouvert à l'écran ?")
+        return []
+    journal("Studio : client replay sous contrôle — enregistrement…")
+    dossier.mkdir(parents=True, exist_ok=True)
+    maxi = int(cfg.get("studio_clips_max", 8) or 8)
+    cibles = sorted(a["bascules"], key=lambda f: -abs(f["swing"]))[:maxi]
+    faits = []
+    for i, f in enumerate(a["bascules"], 1):
+        if f not in cibles:
+            continue
+        deb = max(0.0, f["debut"] / 1000 - 12)
+        fin = f["fin"] / 1000 + 8
+        chemin = dossier / f"bascule-{i}.webm"
+        try:
+            try:
+                replay_api("POST", "/replay/render",
+                           {"selectionName": a["champ"],
+                            "fogOfWar": True})
+            except Exception:
+                pass                     # caméra par défaut, pas bloquant
+            replay_api("POST", "/replay/playback",
+                       {"time": deb, "paused": False, "speed": 1.0})
+            time.sleep(1.5)
+            replay_api("POST", "/replay/recording",
+                       {"startTime": deb, "endTime": fin,
+                        "path": str(chemin), "codec": "webm"})
+            lim = time.time() + (fin - deb) + 40
+            while time.time() < lim:
+                try:
+                    if not replay_api("GET", "/replay/recording").get(
+                            "recording"):
+                        break
+                except Exception:
+                    break
+                time.sleep(2)
+            if chemin.exists() and chemin.stat().st_size > 10000:
+                faits.append((i, chemin.name))
+                journal(f"Studio : clip de la bascule {i} enregistré "
+                        f"({len(faits)}/{len(cibles)}).")
+            else:
+                journal(f"Studio : clip {i} absent — on calibrera "
+                        f"ensemble au premier test.")
+        except Exception as e:
+            journal(f"Studio : bascule {i} — {e}")
+    return faits
 
 
 # ----------------------------------------------------------------------------
@@ -5223,6 +5408,25 @@ def coach(cfg, sync_min=5):
                             rendu_review(a_, cfg=cfg), encoding="utf-8")
                         definir_vue("review")
                         journal("Autopsie prête — la fenêtre bascule.")
+                        if studio_actif(cfg):
+                            def _studio(a2=a_, cfg2=dict(cfg)):
+                                try:
+                                    fl = studio_clips(
+                                        cfg2, a2,
+                                        BASE / "clips" / str(a2["mid"]))
+                                    if fl:
+                                        (BASE / "review.html").write_text(
+                                            rendu_review(a2, cfg=cfg2,
+                                                         clips=fl),
+                                            encoding="utf-8")
+                                        journal(f"Studio : {len(fl)} "
+                                                f"clip(s) intégrés à la "
+                                                f"review.")
+                                except Exception as e2:
+                                    journal(f"Studio : {e2}")
+                            import threading as _th
+                            _th.Thread(target=_studio,
+                                       daemon=True).start()
                     else:
                         journal("Partie introuvable ou timeline "
                                 "indisponible pour cette game.")
