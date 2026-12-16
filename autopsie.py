@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.9.1"
+__version__ = "1.10.0"
 
 import base64
 import json
@@ -2408,7 +2408,12 @@ html,body { margin:0; height:100%; background:var(--abyss); }
 .dot.ingame { background:var(--teal); }
 .dot.bilan { background:var(--blood); }
 #pill { color:var(--fog); letter-spacing:.04em; }
-#fin { margin-left:auto; background:none; border:1px solid var(--blood);
+#cpt { margin-left:auto; background:var(--abyss); color:var(--bone);
+  border:1px solid var(--line); border-radius:7px;
+  font:600 11px system-ui,sans-serif; padding:4px 8px;
+  max-width:210px; cursor:pointer; }
+#cpt:hover { border-color:var(--gold); }
+#fin { margin-left:10px; background:none; border:1px solid var(--blood);
   color:var(--blood); font:600 11px system-ui,sans-serif;
   letter-spacing:.08em; padding:5px 11px; border-radius:7px;
   cursor:pointer; }
@@ -2439,6 +2444,10 @@ html,body { margin:0; height:100%; background:var(--abyss); }
 <div id="barre">
   <span id="brand" title="Revenir au dashboard">AUTOPSIE<b>.</b></span>
   <span><span class="dot" id="dot"></span><span id="pill">…</span></span>
+  <select id="cpt" title="Choisir le compte affiché (le moteur, lui,
+suit toujours le compte connecté dans le client)">
+    <option value="auto">● en direct</option>
+  </select>
   <button id="fin" type="button"
     title="Clore la session : le coach analyse toutes tes parties du jour">
     Fin de session</button>
@@ -2480,6 +2489,36 @@ document.getElementById("fin").onclick = function () {
     b.disabled = false; b.textContent = "Fin de session";
   }, 25000);
 };
+function chargeComptes() {
+  fetch("/comptes").then(function (r) { return r.json(); })
+  .then(function (l) {
+    var s = document.getElementById("cpt");
+    var cur = s.value;
+    while (s.options.length > 1) s.remove(1);
+    l.forEach(function (c) {
+      var o = document.createElement("option");
+      o.value = c.db;
+      o.textContent = (c.actif ? "▶ " : "") + c.nom;
+      s.appendChild(o);
+    });
+    for (var i = 0; i < s.options.length; i++) {
+      if (s.options[i].value === cur) { s.value = cur; break; }
+    }
+  }).catch(function () {});
+}
+chargeComptes();
+setInterval(chargeComptes, 60000);
+document.getElementById("cpt").onchange = function () {
+  if (this.value === "auto") {
+    manuel = false;
+    document.getElementById("cadre").src =
+      "/page/" + vue + "?r=" + rev;
+  } else {
+    manuel = true;
+    document.getElementById("cadre").src =
+      "/page/compte?db=" + encodeURIComponent(this.value);
+  }
+};
 function tic() {
   fetch("/etat").then(function (r) { return r.json(); })
   .then(function (e) {
@@ -2488,7 +2527,10 @@ function tic() {
     (e.notifs || []).forEach(montre);
     var change = e.vue !== vue;
     var rafra = e.vue === "dashboard" && e.rev !== rev;
-    if (change) manuel = false;
+    if (change) {
+      manuel = false;
+      document.getElementById("cpt").value = "auto";
+    }
     if (!manuel && (change || rafra)) {
       document.getElementById("cadre").src =
         "/page/" + e.vue + "?r=" + e.rev;
@@ -2621,6 +2663,51 @@ def serveur_ui(port_voulu=27315):
             elif chemin == "/fin-session":
                 DEMANDES_UI["fin_session"] = True
                 self._rep(200, "application/json", b'{"ok": true}')
+            elif chemin == "/comptes":
+                lst = []
+                for f in sorted(BASE.glob("autopsie*.db"),
+                                key=lambda p: (p.name != "autopsie.db",
+                                               p.name)):
+                    try:
+                        c2 = sqlite3.connect(f)
+                        r2 = c2.execute("SELECT value FROM meta WHERE "
+                                        "key='riot_id'").fetchone()
+                        c2.close()
+                        nom = json.loads(r2[0]) if r2 else f.name
+                    except Exception:
+                        nom = f.name
+                    lst.append({"db": f.name, "nom": nom,
+                                "actif": f == DB_PATH})
+                self._rep(200, "application/json",
+                          json.dumps(lst, ensure_ascii=False)
+                          .encode("utf-8"))
+            elif chemin == "/page/compte":
+                qs = urllib.parse.parse_qs(
+                    urllib.parse.urlparse(self.path).query)
+                nom_db = (qs.get("db") or [""])[0]
+                sain = (nom_db.startswith("autopsie")
+                        and nom_db.endswith(".db")
+                        and "/" not in nom_db and "\\" not in nom_db
+                        and ".." not in nom_db
+                        and (BASE / nom_db).exists())
+                if not sain:
+                    self._rep(404, "text/plain", b"?")
+                else:
+                    try:
+                        c2 = sqlite3.connect(BASE / nom_db)
+                        page = construire_dashboard(c2)
+                        c2.close()
+                        self._rep(200, "text/html",
+                                  page.encode("utf-8"))
+                    except Exception as e:
+                        self._rep(200, "text/html",
+                                  ("<body style='background:#131322;"
+                                   "color:#8d8aa8;font:14px system-ui;"
+                                   "padding:40px'>Cette base est encore "
+                                   f"vide ou illisible ({e}). Lance une "
+                                   "partie sur ce compte avec l'appli "
+                                   "ouverte, et la vue se remplira."
+                                   "</body>").encode("utf-8"))
             elif chemin == "/etat":
                 DERNIER_POLL["t"] = time.time()
                 nom = VUE_UI["nom"]
@@ -4054,7 +4141,9 @@ def deep_sync(conn, cfg, total):
 # ----------------------------------------------------------------------------
 # Régénération du dashboard
 # ----------------------------------------------------------------------------
-def regen(conn) -> Path:
+def construire_dashboard(conn) -> str:
+    """Construit la page dashboard depuis N'IMPORTE quelle base — celle
+    du moteur, ou celle d'un autre compte (sélecteur de la fenêtre)."""
     rows = fetch_rows(conn)
     campagne = {"baseline": meta_get(conn, "baseline"),
                 "peak": meta_get(conn, "peak"),
@@ -4064,11 +4153,14 @@ def regen(conn) -> Path:
     mot = meta_get(conn, "mot_ia")
     if mot and mot.get("date") != str(date.today()):
         mot = None
-    html = rendu_html(rows, fetch_deaths(conn), meta_get(conn, "rank"),
-                      aggregats(rows), meta_get(conn, "last_sync"), campagne,
-                      duos=compagnons(conn, rows), mot=mot)
+    return rendu_html(rows, fetch_deaths(conn), meta_get(conn, "rank"),
+                      aggregats(rows), meta_get(conn, "last_sync"),
+                      campagne, duos=compagnons(conn, rows), mot=mot)
+
+
+def regen(conn) -> Path:
     out = BASE / "autopsie.html"
-    out.write_text(html, encoding="utf-8")
+    out.write_text(construire_dashboard(conn), encoding="utf-8")
     return out
 
 
