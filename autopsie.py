@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.10.1"
+__version__ = "1.11.0"
 
 import base64
 import json
@@ -1860,7 +1860,9 @@ def rendu_html(rows, deaths, rank, agg, last_sync, campagne=None, demo=False,
             f"<td class='mono'>{fnum(r['cs_min'])}</td>"
             f"<td class='mono'>{fnum(r['kp'])}%</td>"
             f"<td class='mono'>{r['duration'] // 60}:{r['duration'] % 60:02d}</td>"
-            f"<td><span class='badge {badge[1]}'>{badge[0]}</span></td></tr>")
+            f"<td><span class='badge {badge[1]}'>{badge[0]}</span></td>"
+            f"<td><button class='aut' type='button' "
+            f"data-m='{r['match_id']}'>Autopsier</button></td></tr>")
 
     bandeau = ("<div class='demo'>Données de démonstration — lance "
                "<span class='mono'>python autopsie.py</span> avec ta clé Riot "
@@ -2093,6 +2095,11 @@ td .face, .cell-champ .face {{ width:26px; height:26px; border-radius:6px; }}
   margin-top:14px; overflow:hidden; }}
 .pe-bar i {{ display:block; height:100%; border-radius:5px;
   background:linear-gradient(90deg, var(--gold), var(--teal)); }}
+.aut {{ background:none; border:1px solid var(--gold); color:var(--gold);
+  font:600 10.5px Inter,system-ui,sans-serif; padding:3px 9px;
+  border-radius:6px; cursor:pointer; white-space:nowrap; }}
+.aut:hover {{ background:rgba(139,123,255,.12); }}
+.aut:disabled {{ opacity:.5; cursor:default; }}
 .table-roule {{ max-height:520px; overflow:auto; }}
 .fd {{ display:flex; align-items:center; gap:10px; padding:8px 10px;
   border-left:3px solid transparent; border-radius:8px; margin:3px 0;
@@ -2239,8 +2246,11 @@ footer {{ color:var(--fog); font-size:12.5px; margin-top:26px; }}
 <div class="panneau"><h2>Partie par partie</h2>
   <div class="table-roule"><table>
   <tr><th>Quand</th><th>Champion</th><th>Résultat</th><th>K/D/A</th>
-  <th>CS/min</th><th>KP</th><th>Durée</th><th>Protocole</th></tr>
+  <th>CS/min</th><th>KP</th><th>Durée</th><th>Protocole</th>
+  <th></th></tr>
   {''.join(lignes)}</table></div>
+  <p class="note">« Autopsier » = l'analyse profonde de la partie —
+  le film, les bascules, la carte. Quelques secondes de calcul.</p>
   <p class="note">{agg['n']} parties classées en base · 50 dernières affichées.</p>
 </div>
 </div>
@@ -2260,6 +2270,19 @@ pool · art officiel Riot.</p>
 </section>
 
 {SCRIPT_TABS}
+<script>
+document.addEventListener("click", function (e) {{
+  var b = e.target && e.target.classList
+          && e.target.classList.contains("aut") ? e.target : null;
+  if (!b) return;
+  b.disabled = true; b.textContent = "…";
+  fetch("/autopsier?m=" + encodeURIComponent(b.getAttribute("data-m")))
+    .catch(function () {{}});
+  setTimeout(function () {{
+    b.disabled = false; b.textContent = "Autopsier";
+  }}, 30000);
+}});
+</script>
 
 <footer>Synchro : {last_sync or '—'} · API Riot (SoloQ) · clé 24 h :
 <span class="mono">--reset-key</span> · le coach qui parle :
@@ -2376,6 +2399,7 @@ def charger_champions() -> dict:
 VUE_UI = {"nom": "dashboard"}
 PAGES_UI = {"dashboard": "autopsie.html", "conseil": "conseil.html",
             "ingame": "ingame.html", "bilan": "bilan.html",
+            "review": "review.html",
             "demarrage": None}   # page générée, pas un fichier
 DEMANDES_UI = {"fin_session": False}   # le bouton « Fin de session »
 JOURNAL_UI = []                 # le journal de bord, affiché PAR la fenêtre
@@ -2542,6 +2566,7 @@ function montre(n) {
 var libs = { dashboard: "En veille — dashboard",
              conseil: "CHAMP SELECT", ingame: "EN PARTIE",
              bilan: "BILAN DE SESSION",
+             review: "AUTOPSIE PROFONDE",
              demarrage: "DÉMARRAGE…" };
 document.getElementById("fin").onclick = function () {
   var b = this;
@@ -2725,6 +2750,16 @@ def serveur_ui(port_voulu=27315):
             elif chemin == "/fin-session":
                 DEMANDES_UI["fin_session"] = True
                 self._rep(200, "application/json", b'{"ok": true}')
+            elif chemin == "/autopsier":
+                qs = urllib.parse.parse_qs(
+                    urllib.parse.urlparse(self.path).query)
+                mid_q = (qs.get("m") or [""])[0]
+                if mid_q and len(mid_q) <= 24 and all(
+                        c.isalnum() or c == "_" for c in mid_q):
+                    DEMANDES_UI["autopsie"] = mid_q
+                    self._rep(200, "application/json", b'{"ok": true}')
+                else:
+                    self._rep(404, "text/plain", b"?")
             elif chemin == "/comptes":
                 lst = []
                 for f in sorted(BASE.glob("autopsie*.db"),
@@ -4058,16 +4093,35 @@ PROMPT_BILAN = (
     "puces. Ne cite que des chiffres présents dans le rapport.")
 
 
-def bilan_ia(cfg, rapport):
-    """L'analyse rédigée de la session via l'API Anthropic. On prend le
-    temps qu'il faut : mieux vaut attendre qu'expédier."""
+PROMPT_AUTOPSIE = (
+    "Tu es un joueur Master qui vient de regarder la partie d'un "
+    "joueur Émeraude, et tu as COMPRIS la partie entière. On te donne "
+    "l'autopsie chiffrée : le film par phases (lane à 10 min, or "
+    "d'équipe à 10/20/fin), les bascules (swing d'or, shutdowns "
+    "donnés/pris, objectif en jeu ou non, niveaux des deux équipes, "
+    "s'il est mort dedans), et ses morts positionnées. Écris LA REVUE "
+    "DE GAME : 240 à 360 mots, français, tutoiement, direct, zéro "
+    "flatterie. Raconte d'abord ce qui s'est vraiment passé en 3-4 "
+    "phrases (le film : qui a gagné quelle phase et pourquoi) ; puis "
+    "les 2-3 bascules décisives, une par une — minute, chiffres, "
+    "enjeu, et pour chacune LA LIGNE MASTER : ce qu'un Master fait à "
+    "sa place (céder la zone, garder le Flash, convertir vers tel "
+    "objectif, reset avant le spawn) ; puis LE pattern que cette game "
+    "révèle ; et LA consigne unique pour la prochaine. Le but n'est "
+    "pas de juger : c'est qu'il s'améliore. Interdits : généralités, "
+    "inventions. Ne cite que les chiffres fournis.")
+
+
+def bilan_ia(cfg, rapport, systeme=None):
+    """L'analyse rédigée via l'API Anthropic. On prend le temps qu'il
+    faut : mieux vaut attendre qu'expédier."""
     key = (cfg.get("claude_api_key") or "").strip()
     if not key:
         return None
     corps = json.dumps({
         "model": cfg.get("claude_model", "claude-haiku-4-5"),
         "max_tokens": 700,
-        "system": PROMPT_BILAN,
+        "system": systeme or PROMPT_BILAN,
         "messages": [{"role": "user", "content": rapport}],
     }).encode("utf-8")
     req = urllib.request.Request(
@@ -4578,6 +4632,411 @@ function copier() {{
 
 
 # ----------------------------------------------------------------------------
+# L'Autopsie Profonde — étage 1 : comprendre une partie comme un Master
+# qui regarde la game d'un Émeraude. Que des faits, prouvés, chiffrés.
+# ----------------------------------------------------------------------------
+def analyser_profond(cfg, mid, puuid):
+    """Dissèque une partie : phases, bascules, enjeux, états de
+    puissance, morts positionnées. Rend un dict, ou None."""
+    key = cfg["api_key"]
+    m = riot_get(f"https://{ROUTING}.api.riotgames.com/lol/match/v5/"
+                 f"matches/{mid}", key) or {}
+    tl = riot_get(f"https://{ROUTING}.api.riotgames.com/lol/match/v5/"
+                  f"matches/{mid}/timeline", key) or {}
+    info = m.get("info") or {}
+    frames = (tl.get("info") or {}).get("frames") or []
+    parts = info.get("participants") or []
+    moi = next((p for p in parts if p.get("puuid") == puuid), None)
+    if not moi or not frames:
+        return None
+    pid = moi["participantId"]
+    mon_team = moi["teamId"]
+    team_de = {p["participantId"]: p["teamId"] for p in parts}
+    champs = {p["participantId"]: p.get("championName", "?")
+              for p in parts}
+    vis = next((p for p in parts
+                if p.get("teamId") != mon_team
+                and p.get("teamPosition") == moi.get("teamPosition")),
+               None)
+
+    def or_eq(fr):
+        a = b = 0
+        for pidx, pf in (fr.get("participantFrames") or {}).items():
+            if team_de.get(int(pidx)) == 100:
+                a += pf.get("totalGold", 0)
+            else:
+                b += pf.get("totalGold", 0)
+        return (a, b) if mon_team == 100 else (b, a)
+
+    def niveaux(fr):
+        la, lb, na, nb = 0, 0, 0, 0
+        for pidx, pf in (fr.get("participantFrames") or {}).items():
+            if team_de.get(int(pidx)) == mon_team:
+                la += pf.get("level", 0); na += 1
+            else:
+                lb += pf.get("level", 0); nb += 1
+        return (la / max(1, na), lb / max(1, nb))
+
+    evs = [e for fr in frames for e in fr.get("events", [])]
+    kills = sorted((e for e in evs if e.get("type") == "CHAMPION_KILL"),
+                   key=lambda e: e["timestamp"])
+    objs = [e for e in evs
+            if e.get("type") in ("ELITE_MONSTER_KILL", "BUILDING_KILL")]
+    drakes = sorted(e["timestamp"] for e in evs
+                    if e.get("type") == "ELITE_MONSTER_KILL"
+                    and e.get("monsterType") == "DRAGON")
+    barons = sorted(e["timestamp"] for e in evs
+                    if e.get("type") == "ELITE_MONSTER_KILL"
+                    and e.get("monsterType") == "BARON_NASHOR")
+
+    def prochain_drake(t):
+        nxt = 300000
+        for d in drakes:
+            if d <= t:
+                nxt = d + 300000
+        return nxt - t
+
+    def baron_dans(t):
+        nxt = 1200000
+        for b in barons:
+            if b <= t:
+                nxt = b + 360000
+        return nxt - t
+
+    # clusters de fights (kills espacés de ≤ 25 s)
+    fights = []
+    for e in kills:
+        if fights and e["timestamp"] - fights[-1]["fin"] <= 25000:
+            fights[-1]["evs"].append(e)
+            fights[-1]["fin"] = e["timestamp"]
+        else:
+            fights.append({"debut": e["timestamp"],
+                           "fin": e["timestamp"], "evs": [e]})
+    for f in fights:
+        f["n"] = len(f["evs"])
+        i0 = min(len(frames) - 1, max(0, f["debut"] // 60000))
+        i1 = min(len(frames) - 1, f["fin"] // 60000 + 2)
+        a0, b0 = or_eq(frames[i0])
+        a1, b1 = or_eq(frames[i1])
+        f["swing"] = (a1 - b1) - (a0 - b0)      # >0 : en ta faveur
+        f["lv"] = niveaux(frames[i0])
+        f["morts_nous"] = sum(1 for e in f["evs"]
+                              if team_de.get(e.get("victimId")) == mon_team)
+        f["morts_eux"] = f["n"] - f["morts_nous"]
+        f["je_meurs"] = any(e.get("victimId") == pid for e in f["evs"])
+        f["mes_kills"] = sum(1 for e in f["evs"]
+                             if e.get("killerId") == pid)
+        f["shut_donne"] = sum(e.get("shutdownBounty", 0) for e in f["evs"]
+                              if team_de.get(e.get("victimId")) == mon_team)
+        f["mon_shut"] = sum(e.get("shutdownBounty", 0) for e in f["evs"]
+                            if e.get("victimId") == pid)
+        f["tueur"] = next((champs.get(e.get("killerId"), "?")
+                           for e in f["evs"]
+                           if e.get("victimId") == pid), None)
+        poss = [e.get("position") or {} for e in f["evs"]]
+        f["x"] = sum(p.get("x", 0) for p in poss) / f["n"]
+        f["y"] = sum(p.get("y", 0) for p in poss) / f["n"]
+        suite = [o for o in objs
+                 if f["debut"] <= o["timestamp"] <= f["fin"] + 75000]
+        if suite:
+            noms = []
+            for o in suite:
+                if o["type"] == "ELITE_MONSTER_KILL":
+                    noms.append({"DRAGON": "drake",
+                                 "BARON_NASHOR": "Baron",
+                                 "RIFTHERALD": "Héraut"}.get(
+                                     o.get("monsterType"), "objectif"))
+                else:
+                    noms.append("tour")
+            f["enjeu"], f["vide"] = ("converti : "
+                                     + " + ".join(sorted(set(noms)))), False
+        else:
+            dd, bb = prochain_drake(f["debut"]), baron_dans(f["debut"])
+            if dd > 60000 and bb > 60000:
+                f["enjeu"] = (f"aucun objectif en jeu (drake dans "
+                              f"{max(0, dd) // 60000}:"
+                              f"{(max(0, dd) // 1000) % 60:02d})")
+                f["vide"] = True
+            else:
+                f["enjeu"], f["vide"] = "objectif imminent en jeu", False
+    bascules = sorted((f for f in fights
+                       if f["n"] >= 2 or abs(f["swing"]) >= 500),
+                      key=lambda f: -abs(f["swing"]))[:4]
+    bascules.sort(key=lambda f: f["debut"])
+
+    # le film : or d'équipe à 10 / 20 / fin + lane à 10
+    def delta_a(minute):
+        i = min(len(frames) - 1, minute)
+        a, b = or_eq(frames[i])
+        return a - b
+
+    film = {"d10": delta_a(10), "d20": delta_a(20),
+            "dfin": delta_a(len(frames) - 1)}
+    lane10 = None
+    if vis:
+        i10 = min(len(frames) - 1, 10)
+        pf = frames[i10].get("participantFrames") or {}
+        mo, vo = pf.get(str(pid)) or {}, pf.get(str(vis["participantId"])) or {}
+        lane10 = {"or": mo.get("totalGold", 0) - vo.get("totalGold", 0),
+                  "cs": (mo.get("minionsKilled", 0)
+                         + mo.get("jungleMinionsKilled", 0)
+                         - vo.get("minionsKilled", 0)
+                         - vo.get("jungleMinionsKilled", 0)),
+                  "vis": vis.get("championName", "?")}
+    mes_morts = [{"t": e["timestamp"], "x": (e.get("position") or {}).get("x", 0),
+                  "y": (e.get("position") or {}).get("y", 0),
+                  "par": champs.get(e.get("killerId"), "?"),
+                  "shut": e.get("shutdownBounty", 0)}
+                 for e in kills if e.get("victimId") == pid]
+    return {"mid": mid, "win": bool(moi.get("win")),
+            "champ": moi.get("championName", "?"),
+            "kda": (moi.get("kills", 0), moi.get("deaths", 0),
+                    moi.get("assists", 0)),
+            "duree": info.get("gameDuration", 0),
+            "bascules": bascules, "film": film, "lane10": lane10,
+            "morts": mes_morts, "vis": (vis or {}).get("championName")}
+
+
+def rendu_review(a, cfg=None):
+    """La page Autopsie Profonde d'une partie : le film, les bascules,
+    la carte, et la revue rédigée (clé Claude) ou le rapport à coller."""
+    mm = lambda t: f"{t // 60000}:{(t // 1000) % 60:02d}"  # noqa: E731
+    pk = lambda v: f"{'+' if v >= 0 else ''}{v / 1000:.1f}k"  # noqa: E731
+    k_, d_, as_ = a["kda"]
+    res = "VICTOIRE" if a["win"] else "DÉFAITE"
+    f_ = a["film"]
+
+    fl = []
+    if a["lane10"]:
+        lo = a["lane10"]
+        c_l = C["teal"] if lo["or"] >= 0 else C["blood"]
+        fl.append(f"<span style='color:{c_l}'>Lane vs {lo['vis']} : "
+                  f"{'+' if lo['or'] >= 0 else ''}{lo['or']} PO, "
+                  f"{'+' if lo['cs'] >= 0 else ''}{lo['cs']} cs à 10 min"
+                  f"</span>")
+    fl.append(f"Or d'équipe — 10 min : <b>{pk(f_['d10'])}</b> · "
+              f"20 min : <b>{pk(f_['d20'])}</b> · "
+              f"fin : <b>{pk(f_['dfin'])}</b>")
+    if f_["d10"] >= 300 and f_["d20"] <= -300:
+        fl.append("Lecture : l'avance des 10 premières minutes s'est "
+                  "évaporée entre 10 et 20 — c'est là que la partie "
+                  "s'est décidée.")
+    elif f_["d10"] <= -300 and f_["dfin"] >= 300:
+        fl.append("Lecture : partie remontée depuis un début perdant — "
+                  "la patience a payé.")
+    elif f_["d20"] <= -1500 and not a["win"]:
+        fl.append("Lecture : le trou s'est creusé avant 20 minutes et "
+                  "n'a jamais été comblé.")
+
+    def ligne_master(f):
+        if f["vide"] and f["je_meurs"] and f["swing"] < 0:
+            extra = (f" — et ton shutdown de {f['mon_shut']} PO est "
+                     f"parti avec" if f["mon_shut"] else "")
+            return ("Fight sans enjeu : rien sur la carte à gagner"
+                    + extra + ". La ligne Master : on ne meurt jamais "
+                    "ici — céder la zone, reset, arriver en premier "
+                    "sur le prochain spawn.")
+        if not f["vide"] and f["swing"] > 0 and f["mes_kills"]:
+            return ("Bascule convertie, kills + objectif — exactement "
+                    "le fight qu'il faut prendre.")
+        if f["lv"][0] + 0.7 <= f["lv"][1] and f["swing"] < 0:
+            return (f"Fight accepté à niveaux perdants "
+                    f"({f['lv'][0]:.1f} contre {f['lv'][1]:.1f}). La "
+                    f"ligne Master : on n'accepte pas un teamfight en "
+                    f"déficit d'XP — on temporise jusqu'au spike.")
+        if f["swing"] < 0 and f["shut_donne"] >= 300:
+            return (f"{f['shut_donne']} PO de shutdowns offerts dans "
+                    f"l'échange — une prime se protège comme un "
+                    f"objectif.")
+        if f["swing"] < 0:
+            return "Échange perdu sans faute structurelle évidente."
+        return "Échange gagné, bien joué collectivement."
+
+    cartes, rap = [], []
+    for i, f in enumerate(a["bascules"], 1):
+        cs_ = C["teal"] if f["swing"] >= 0 else C["blood"]
+        moi_l = []
+        if f["je_meurs"]:
+            moi_l.append("tu y es mort"
+                         + (f" (tué par {f['tueur']})" if f["tueur"]
+                            else "")
+                         + (f", shutdown de {f['mon_shut']} PO donné"
+                            if f["mon_shut"] else ""))
+        if f["mes_kills"]:
+            moi_l.append(f"{f['mes_kills']} kill(s) pour toi")
+        enj_c = C["blood"] if f["vide"] else C["fog"]
+        cartes.append(
+            f"<div class='bsc'><div class='bsc-n'>{i}</div>"
+            f"<div class='bsc-c'><p class='bsc-t'><b>{mm(f['debut'])}</b>"
+            f" · {f['morts_eux']} contre {f['morts_nous']} · "
+            f"<span style='color:{cs_}'>swing {pk(f['swing'])}</span>"
+            f" · <span style='color:{enj_c}'>{f['enjeu']}</span></p>"
+            + (f"<p class='bsc-m'>{' · '.join(moi_l)}</p>" if moi_l
+               else "")
+            + f"<p class='bsc-v'>{ligne_master(f)}</p></div></div>")
+        rap.append(f"- {mm(f['debut'])} {f['morts_eux']}v{f['morts_nous']}"
+                   f" swing {pk(f['swing'])} · {f['enjeu']}"
+                   + (" · il y meurt" if f["je_meurs"] else "")
+                   + (f" · shutdown donné {f['mon_shut']}"
+                      if f["mon_shut"] else "")
+                   + f" · niveaux {f['lv'][0]:.1f}v{f['lv'][1]:.1f}")
+
+    # minimap
+    S = 430
+    kk = S / 15000
+    TOURS = [(981, 10441), (1512, 6699), (1169, 4287), (5846, 6396),
+             (5048, 4812), (3651, 3696), (10504, 1029), (6919, 1483),
+             (4281, 1253), (4318, 13875), (7943, 13411), (10481, 13650),
+             (8955, 8510), (9767, 10113), (11134, 11207), (13866, 4505),
+             (13327, 8226), (13624, 10572)]
+    svg = [f"<rect width='{S}' height='{S}' rx='8' fill='#101024'/>",
+           f"<line x1='-8' y1='-8' x2='{S + 8}' y2='{S + 8}' "
+           f"stroke='#2b2b5c' stroke-width='52' stroke-linecap='round' "
+           f"opacity='.85'/>",
+           f"<line x1='8' y1='{S - 8}' x2='{S - 8}' y2='8' "
+           f"stroke='#33335f' stroke-width='14' stroke-linecap='round' "
+           f"opacity='.8'/>"]
+    svg += [f"<rect x='{x * kk - 3:.0f}' y='{S - y * kk - 3:.0f}' "
+            f"width='6' height='6' fill='{C['fog']}' opacity='.5' "
+            f"transform='rotate(45 {x * kk:.0f} {S - y * kk:.0f})'/>"
+            for x, y in TOURS]
+    for mt in a["morts"]:
+        x, y = mt["x"] * kk, S - mt["y"] * kk
+        svg.append(f"<text x='{x:.0f}' y='{y:.0f}' fill='{C['blood']}' "
+                   f"font-size='15' font-weight='700' "
+                   f"text-anchor='middle'>✕</text>")
+    for i, f in enumerate(a["bascules"], 1):
+        x, y = f["x"] * kk, S - f["y"] * kk
+        cc = C["teal"] if f["swing"] >= 0 else C["blood"]
+        svg.append(f"<circle cx='{x:.0f}' cy='{y:.0f}' r='12' "
+                   f"fill='{C['panel']}' stroke='{cc}' "
+                   f"stroke-width='2'/>"
+                   f"<text x='{x:.0f}' y='{y + 4:.0f}' fill='{cc}' "
+                   f"font-size='12' font-weight='700' "
+                   f"text-anchor='middle'>{i}</text>")
+    carte = (f"<svg viewBox='0 0 {S} {S}' width='100%' "
+             f"style='max-width:460px'>" + "".join(svg) + "</svg>")
+
+    rapport = (f"AUTOPSIE PROFONDE · {a['champ']} {k_}/{d_}/{as_} · "
+               f"{res} {a['duree'] // 60}min"
+               + (f"\nLane@10 vs {a['lane10']['vis']} : "
+                  f"{a['lane10']['or']:+d} PO, {a['lane10']['cs']:+d} cs"
+                  if a["lane10"] else "")
+               + f"\nOr équipe @10 {pk(f_['d10'])} · @20 "
+                 f"{pk(f_['d20'])} · fin {pk(f_['dfin'])}\nBascules :\n"
+               + "\n".join(rap)
+               + "\nMorts : " + "; ".join(
+                   f"{mm(x['t'])} par {x['par']}"
+                   + (f" (shutdown {x['shut']})" if x["shut"] else "")
+                   for x in a["morts"]))
+    revue = bilan_ia(cfg, rapport, PROMPT_AUTOPSIE) if cfg else None
+    bloc_revue = (
+        ("<div class='panneau mot'><h2>La revue du Master</h2>"
+         f"<p style='white-space:pre-line'>{revue}</p></div>") if revue
+        else ("<div class='panneau'><h2>Pour la revue rédigée</h2>"
+              "<textarea id='rap' readonly>" + rapport + "</textarea>"
+              "<button id='cbtn' type='button' onclick=\"copier()\">"
+              "Copier l'autopsie</button>"
+              "<span class='n'> puis colle-la à Claude — ou ajoute "
+              "une clé claude_api_key pour l'avoir ici même.</span>"
+              "</div>"))
+    hero_img = ("<img class='fond' src='https://ddragon.leagueoflegends"
+                f".com/cdn/img/champion/splash/{a['champ']}_0.jpg' "
+                "alt='' onerror=\"this.style.visibility='hidden'\">")
+    return f"""<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Autopsie profonde — {a['champ']}</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap');
+:root {{ --abyss:{C['abyss']}; --panel:{C['panel']}; --line:{C['line']};
+  --bone:{C['bone']}; --fog:{C['fog']}; --gold:{C['gold']};
+  --teal:{C['teal']}; --blood:{C['blood']}; }}
+* {{ box-sizing:border-box; }}
+body {{ margin:0; background:var(--abyss); color:var(--bone);
+  font:14.5px/1.5 Inter,system-ui,sans-serif; padding:18px 20px 50px; }}
+main {{ max-width:1100px; margin:0 auto; }}
+.topbar {{ display:flex; align-items:center; gap:16px;
+  margin-bottom:14px; }}
+.brand {{ font:700 15px "Space Grotesk",system-ui,sans-serif;
+  letter-spacing:.06em; }} .brand b {{ color:var(--gold); }}
+.t-etat {{ color:var(--gold); font:600 11px Inter,sans-serif;
+  text-transform:uppercase; letter-spacing:.16em; }}
+.hero {{ position:relative; border-radius:14px; overflow:hidden;
+  border:1px solid var(--line); min-height:150px; margin-bottom:16px;
+  background:var(--panel); display:flex; align-items:flex-end; }}
+.hero img.fond {{ position:absolute; inset:0; width:100%; height:100%;
+  object-fit:cover; object-position:center 20%; }}
+.hero .voile {{ position:absolute; inset:0; background:
+  linear-gradient(90deg, rgba(19,19,34,.94) 18%, rgba(19,19,34,.4) 60%,
+  rgba(19,19,34,.2)), linear-gradient(0deg, rgba(19,19,34,.95),
+  rgba(19,19,34,0) 60%); }}
+.hero-in {{ position:relative; padding:16px 22px; }}
+h1 {{ font:700 29px "Space Grotesk",system-ui,sans-serif; margin:0; }}
+h1 b.ok {{ color:var(--teal); }} h1 b.ko {{ color:var(--blood); }}
+h2 {{ font:700 11px Inter,sans-serif; text-transform:uppercase;
+  letter-spacing:.18em; color:var(--fog); margin:0 0 10px; }}
+.mono {{ font-family:"JetBrains Mono",Consolas,monospace; }}
+.n {{ color:var(--fog); font-size:12px; }}
+.panneau {{ background:var(--panel); border:1px solid var(--line);
+  border-radius:14px; padding:16px 18px; margin-bottom:14px; }}
+.mot p {{ margin:7px 0; font-size:15px; line-height:1.6; }}
+.film p {{ margin:6px 0; font-size:14.5px; }}
+.deux {{ display:grid; grid-template-columns:1.25fr 1fr; gap:14px; }}
+@media (max-width:950px) {{ .deux {{ grid-template-columns:1fr; }} }}
+.bsc {{ display:flex; gap:12px; padding:11px 0;
+  border-top:1px solid rgba(43,43,74,.5); }}
+.bsc:first-of-type {{ border-top:0; }}
+.bsc-n {{ flex:none; width:30px; height:30px; border-radius:50%;
+  border:2px solid var(--gold); color:var(--gold); display:flex;
+  align-items:center; justify-content:center;
+  font:700 14px "Space Grotesk",sans-serif; }}
+.bsc-t {{ margin:0; font-size:14px; }}
+.bsc-m {{ margin:3px 0 0; font-size:13px; color:var(--gold); }}
+.bsc-v {{ margin:6px 0 0; font-size:13.5px; line-height:1.55;
+  color:var(--bone); border-left:3px solid var(--line);
+  padding-left:9px; }}
+textarea {{ width:100%; height:120px; background:#101024;
+  color:var(--fog); border:1px solid var(--line); border-radius:9px;
+  font:12px "JetBrains Mono",monospace; padding:10px; }}
+button {{ background:none; border:1px solid var(--teal);
+  color:var(--teal); font:600 12px Inter,sans-serif; padding:7px 14px;
+  border-radius:8px; cursor:pointer; margin-top:8px; }}
+</style></head><body><main>
+<div class="topbar"><span class="brand">AUTOPSIE<b>.</b></span>
+<span class="t-etat">● Autopsie profonde</span></div>
+<div class="hero">{hero_img}<div class="voile"></div>
+<div class="hero-in"><h1>{a['champ']} <b class="{'ok' if a['win'] else 'ko'}">
+· {res}</b></h1>
+<p class="n mono">{k_}/{d_}/{as_} · {a['duree'] // 60}:{a['duree'] % 60:02d}
+· {len(a['bascules'])} bascule(s) détectée(s)</p></div></div>
+{bloc_revue}
+<div class="panneau film"><h2>Le film de la partie</h2>
+{''.join(f"<p>{x}</p>" for x in fl)}</div>
+<div class="deux">
+<div class="panneau"><h2>Les bascules</h2>{''.join(cartes)}</div>
+<div class="panneau"><h2>La carte — bascules et tes morts</h2>
+{carte}
+<p class="n">✕ tes morts · ① ② ③ les bascules (vert : en ta faveur)</p>
+</div></div>
+<script>
+function copier() {{
+  var t = document.getElementById("rap");
+  if (!t) return;
+  var ok = function () {{
+    document.getElementById("cbtn").textContent = "Copié ✓";
+  }};
+  if (navigator.clipboard) {{
+    navigator.clipboard.writeText(t.value).then(ok, function () {{
+      t.select(); document.execCommand("copy"); ok();
+    }});
+  }} else {{ t.select(); document.execCommand("copy"); ok(); }}
+}}
+</script>
+</main></body></html>"""
+
+
+# ----------------------------------------------------------------------------
 # Mode coach : pings horaires, stop-loss, assistant champ select
 # ----------------------------------------------------------------------------
 def coach(cfg, sync_min=5):
@@ -4748,6 +5207,27 @@ def coach(cfg, sync_min=5):
                     print("   Bilan prêt — la fenêtre bascule.")
                 except Exception as e:
                     print(f"   (bilan impossible : {e})")
+
+            # 2 bis b — bouton « Autopsier » sur une partie ?
+            mid_a = DEMANDES_UI.pop("autopsie", None)
+            if mid_a:
+                journal(f"Autopsie profonde de {mid_a}…")
+                try:
+                    a_ = analyser_profond(cfg, mid_a,
+                                          meta_get(conn, "puuid"))
+                    if a_:
+                        if (cfg.get("claude_api_key") or "").strip():
+                            journal("Revue rédigée en cours — on prend "
+                                    "le temps qu'il faut…")
+                        (BASE / "review.html").write_text(
+                            rendu_review(a_, cfg=cfg), encoding="utf-8")
+                        definir_vue("review")
+                        journal("Autopsie prête — la fenêtre bascule.")
+                    else:
+                        journal("Partie introuvable ou timeline "
+                                "indisponible pour cette game.")
+                except Exception as e:
+                    journal(f"(autopsie impossible : {e})")
 
             # 2 ter — le compte connecté a-t-il changé ? (multi-comptes)
             if tick % 30 == 0:
