@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.9.0"
+__version__ = "1.9.1"
 
 import base64
 import json
@@ -2195,7 +2195,6 @@ footer {{ color:var(--fog); font-size:12.5px; margin-top:26px; }}
   <button class="tab" data-vue="campagne" type="button">La campagne</button>
   <button class="tab" data-vue="parties" type="button">Les parties</button>
   <button class="tab" data-vue="champions" type="button">Champions</button>
-  <button class="tab" data-vue="analyse" type="button">L'analyse</button>
 </div>
 
 <section class="vue vue-on" id="vue-jour">
@@ -2230,6 +2229,8 @@ footer {{ color:var(--fog); font-size:12.5px; margin-top:26px; }}
   <div class="panneau"><h2>L'horloge — winrate par heure</h2>
     {svg_heures(agg["heures"])}</div>
 </div>
+
+{duo_panel}
 </section>
 
 <section class="vue" id="vue-parties">
@@ -2256,17 +2257,6 @@ footer {{ color:var(--fog); font-size:12.5px; margin-top:26px; }}
 <p class="note">Winrate sur toute ta base · bordure violette = titulaire du
 pool · art officiel Riot.</p>
 </div>
-</section>
-
-<section class="vue" id="vue-analyse">
-<div class="deux">
-  <div class="panneau"><h2>Où tu meurs</h2>
-    {svg_heatmap(deaths)}</div>
-  <div class="panneau"><h2>Le protocole</h2>
-    {audit}{vol}</div>
-</div>
-
-{duo_panel}
 </section>
 
 {SCRIPT_TABS}
