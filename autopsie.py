@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.12.1"
+__version__ = "1.13.0"
 
 import base64
 import html
@@ -1763,6 +1763,63 @@ def rendu_html(rows, deaths, rank, agg, last_sync, campagne=None, demo=False,
 
     # Le verdict du coach ----------------------------------------------------
     verdicts = verdict_coach(rows, agg, pool, cib, rank, duos)
+    # Takes supplémentaires : plus d'angles, le panneau tourne dessus.
+    try:                                  # l'allure du rush vers Diamant
+        if rank and jours_restants > 0:
+            ici = abs_lp(rank.get("tier", ""), rank.get("rank", ""),
+                         int(rank.get("leaguePoints", 0) or 0))
+            but = abs_lp("DIAMOND", "IV", 0)
+            restants = (but - ici) if (ici is not None
+                                       and but is not None) else 0
+            if 0 < restants <= 800:
+                par_j = restants / jours_restants
+                allure = ("Le train est à l'heure — garde juste le rythme."
+                          if par_j <= 20 else
+                          "Ça passe, mais il faut des journées pleines."
+                          if par_j <= 30 else
+                          "Il faut des doubles : les week-ends décident.")
+                verdicts.append((70, "info", "L'allure du rush",
+                                 f"{restants} LP jusqu'à Diamant IV en "
+                                 f"{jours_restants} jours, soit "
+                                 f"{par_j:.0f} LP/jour. {allure}"))
+    except Exception:
+        pass
+    try:                                  # le champion de la semaine
+        depuis = date.today().toordinal() - 7
+        c7 = {}
+        for r in rows:
+            if r["day"].toordinal() >= depuis:
+                w, n = c7.get(r["champion"], (0, 0))
+                c7[r["champion"]] = (w + (1 if r["win"] else 0), n + 1)
+        c7 = [(c, w, n) for c, (w, n) in c7.items() if n >= 3]
+        if c7:
+            c, w, n = max(c7, key=lambda x: (x[1] / x[2], x[2]))
+            wr7 = round(100 * w / n)
+            if wr7 >= 55:
+                verdicts.append((72, "bon", "Le champion de la semaine",
+                                 f"{c} : {w}V·{n - w}D sur 7 jours "
+                                 f"({wr7} %). C'est lui qu'on sort en "
+                                 f"game 1 tant que ça dure."))
+            cp, wp, np_ = min(c7, key=lambda x: x[1] / x[2])
+            if np_ and wp / np_ <= 0.4 and cp != c:
+                verdicts.append((71, "mauvais", "Au banc cette semaine",
+                                 f"{cp} : {wp}V·{np_ - wp}D sur 7 jours "
+                                 f"({round(100 * wp / np_)} %). On le "
+                                 f"laisse respirer pendant le rush."))
+    except Exception:
+        pass
+    try:                                  # les games de fin de nuit
+        tard = [r for r in rows[-150:] if r["hour"] >= 23 or r["hour"] < 2]
+        if len(tard) >= 8:
+            wrt = round(100 * sum(1 for r in tard if r["win"]) / len(tard))
+            if wrt <= 42:
+                verdicts.append((69, "mauvais", "Les games de minuit",
+                                 f"{wrt} % de victoires après 23 h sur tes "
+                                 f"{len(tard)} dernières tentatives. Le "
+                                 f"couvre-feu n'est pas une punition, "
+                                 f"c'est un winrate."))
+    except Exception:
+        pass
     # Rotation : un verdict déjà affiché la veille passe derrière les
     # neufs — le panneau change chaque jour, comme un vrai coach.
     vus_p = BASE / "verdicts-vus.json"
@@ -1780,23 +1837,48 @@ def rendu_html(rows, deaths, rank, agg, last_sync, campagne=None, demo=False,
                          key=lambda x: -x[0]))
     if not demo:
         try:
-            vus["titres"] = [t for _, _, t, _ in verdicts[:3]]
+            vus["titres"] = [t for _, _, t, _ in verdicts[:8]]
             vus_p.write_text(json.dumps(vus, ensure_ascii=False),
                              encoding="utf-8")
         except Exception:
             pass
-    v_html = []
-    for i, (sev, cls, titre, texte) in enumerate(verdicts[:3]):
-        chip = ("<span class='chip'>Chantier n°1</span>"
-                if i == 0 and cls == "mauvais" else "")
-        v_html.append(
-            f"<details class='vd'><summary><span class='vd-t t-{cls}'>"
-            f"{titre}</span>{chip}</summary>"
-            f"<span class='vd-x'>{texte}</span></details>")
-    panneau_verdict = ("<div class='panneau verdict'><h2>Le verdict "
-                       "<span class='n'>· clique un titre pour le détail"
-                       "</span></h2>"
-                       + "".join(v_html) + "</div>") if v_html else ""
+    # Le panneau est VIVANT : il tourne tout seul entre plusieurs takes
+    # (fondu toutes les ~25 s, départ aléatoire à chaque ouverture).
+    takes = verdicts[:8]
+    takes_js = json.dumps(
+        [{"cls": cls, "t": titre, "x": texte,
+          "chip": bool(i == 0 and cls == "mauvais")}
+         for i, (sev, cls, titre, texte) in enumerate(takes)],
+        ensure_ascii=False).replace("</", "<\\/")
+    panneau_verdict = ""
+    if takes:
+        panneau_verdict = (
+            "<div class='panneau verdict'><h2>Le verdict "
+            "<span class='n' id='vr-n'></span></h2>"
+            "<div id='vrot'><span class='vd-t' id='vr-t'></span>"
+            "<span class='vd-x' id='vr-x'></span></div>"
+            "<script>(function () {\n"
+            "  var T = " + takes_js + ";\n"
+            "  var i = Math.floor(Math.random() * T.length);\n"
+            "  var b = document.getElementById('vrot');\n"
+            "  function m() {\n"
+            "    var k = T[i];\n"
+            "    var t = document.getElementById('vr-t');\n"
+            "    t.innerHTML = k.t + (k.chip ?\n"
+            "      \" <span class='chip'>Chantier n\\u00b01</span>\" : '');\n"
+            "    t.className = 'vd-t t-' + k.cls;\n"
+            "    document.getElementById('vr-x').innerHTML = k.x;\n"
+            "    document.getElementById('vr-n').textContent =\n"
+            "      '\\u00b7 take ' + (i + 1) + ' / ' + T.length;\n"
+            "  }\n"
+            "  m();\n"
+            "  if (T.length > 1) setInterval(function () {\n"
+            "    b.style.opacity = 0;\n"
+            "    setTimeout(function () {\n"
+            "      i = (i + 1) % T.length; m(); b.style.opacity = 1;\n"
+            "    }, 260);\n"
+            "  }, 25000);\n"
+            "})();</script></div>")
     n_mauvais = sum(1 for _, cls, _, _ in verdicts[:3] if cls == "mauvais")
     tdot = "<span class='tdot'></span>" if n_mauvais else ""
 
@@ -2138,6 +2220,8 @@ td .face, .cell-champ .face {{ width:26px; height:26px; border-radius:6px; }}
   font-weight:600; letter-spacing:-.02em; }}
 .r-s {{ margin:2px 0 0; color:var(--fog); font-size:11px; }}
 .vd {{ margin:0 0 12px; }}
+#vrot {{ transition:opacity .25s ease; display:block; min-height:84px; }}
+#vrot .vd-x {{ margin-top:7px; }}
 details.plus > summary {{ cursor:pointer; color:var(--fog);
   font-size:13px; list-style:none; margin-top:8px; user-select:none; }}
 details.plus > summary::-webkit-details-marker {{ display:none; }}
@@ -2285,10 +2369,6 @@ document.addEventListener("click", function (e) {{
 }});
 </script>
 
-<footer>Synchro : {last_sync or '—'} · API Riot (SoloQ) · clé 24 h :
-<span class="mono">--reset-key</span> · le coach qui parle :
-<span class="mono">--dossier</span> ou clé API dans config.json ·
-images Riot/CommunityDragon · non affilié à Riot Games.</footer>
 </main></body></html>"""
 
 
@@ -2401,7 +2481,8 @@ VUE_UI = {"nom": "dashboard"}
 PAGES_UI = {"dashboard": "autopsie.html", "conseil": "conseil.html",
             "ingame": "ingame.html", "bilan": "bilan.html",
             "review": "review.html",
-            "demarrage": None}   # page générée, pas un fichier
+            "demarrage": None,   # pages générées, pas des fichiers
+            "reglages": None}
 DEMANDES_UI = {"fin_session": False}   # le bouton « Fin de session »
 JOURNAL_UI = []                 # le journal de bord, affiché PAR la fenêtre
 SRV_UI = {"port": None, "ouverte": False}
@@ -2575,7 +2656,7 @@ var libs = { dashboard: "En veille — dashboard",
              conseil: "CHAMP SELECT", ingame: "EN PARTIE",
              bilan: "BILAN DE SESSION",
              review: "AUTOPSIE PROFONDE",
-             demarrage: "DÉMARRAGE…" };
+             demarrage: "DÉMARRAGE…", reglages: "RÉGLAGES" };
 document.getElementById("fin").onclick = function () {
   var b = this;
   b.disabled = true; b.textContent = "Bilan en cours…";
@@ -2713,13 +2794,16 @@ def ouvrir_fenetre_app(url):
                          "--window-size=1310,920"],
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL)
-                    return True
+                    journal(f"Fenêtre de l'appli ouverte ({c.name}).")
+                    return "app"
             except Exception:
                 continue
     except Exception:
         pass
+    journal("Pas de navigateur compatible trouvé — j'ouvre l'appli dans "
+            "un onglet classique.")
     webbrowser.open(url)
-    return False
+    return "onglet"
 
 
 def reduire_console():
@@ -5436,10 +5520,13 @@ def coach(cfg, sync_min=5):
     url_ui = f"http://127.0.0.1:{port_ui}/"
     journal(f"Fenêtre de l'appli : {url_ui}")
     if not SRV_UI["ouverte"]:
-        if ouvrir_fenetre_app(url_ui):
+        res_f = ouvrir_fenetre_app(url_ui)
+        if res_f:
             SRV_UI["ouverte"] = True
-            reduire_console()
+            if res_f == "app":
+                reduire_console()
     conn = db_connect()
+    cle_ko = {"v": None}    # dernière clé morte signalée (anti-spam)
     noms_jours = ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"]
     print("— Mode coach actif —")
     print(f"  Rappel de session : {rappel} ({', '.join(noms_jours[j] for j in jours)})")
@@ -5501,11 +5588,24 @@ def coach(cfg, sync_min=5):
                     cfg_s["count"] = 6
                     sync(conn, cfg_s, verbose=False)
                     regen(conn)
+                    if cle_ko["v"] is not None:
+                        cle_ko["v"] = None
+                        journal("Clé API valide — on reprend le direct.")
+                        if VUE_UI["nom"] == "reglages":
+                            definir_vue("dashboard")
                 except ApiKeyError:
-                    toast("Clé API Riot expirée",
-                          "Régénère-la sur developer.riotgames.com puis "
-                          "relance : python autopsie.py --reset-key")
-                    return
+                    # Clé expirée en cours de route : on NE s'arrête
+                    # plus. La page Réglages s'ouvre, et la boucle
+                    # réessaie toute seule au tick suivant.
+                    if cfg.get("api_key") != cle_ko["v"]:
+                        cle_ko["v"] = cfg.get("api_key")
+                        journal("Clé API Riot expirée — remplace-la dans "
+                                "⚙ Réglages, je reprends tout seul.")
+                        toast("Clé API Riot expirée",
+                              "Regénère-la sur developer.riotgames.com "
+                              "et colle-la dans ⚙ Réglages — pas besoin "
+                              "de relancer l'appli.")
+                        definir_vue("reglages")
                 except Exception as e:
                     print(f"   (synchro reportée : {e})")
                 rows = fetch_rows(conn)
@@ -5872,9 +5972,11 @@ def main():
         CFG_LIVE["ref"] = cfg
         port_ui0 = serveur_ui(int(cfg.get("port_ui", 27315) or 27315))
         definir_vue("demarrage")
-        if ouvrir_fenetre_app(f"http://127.0.0.1:{port_ui0}/"):
+        res_f = ouvrir_fenetre_app(f"http://127.0.0.1:{port_ui0}/")
+        if res_f:
             SRV_UI["ouverte"] = True
-            reduire_console()
+            if res_f == "app":
+                reduire_console()
         journal(f"Cerveau Autopsie v{__version__}")
         journal("Vérification du compte et de la clé…")
         reparer_identite(cfg)
@@ -5887,20 +5989,36 @@ def main():
         try:
             premiere = conn0.execute(
                 "SELECT COUNT(*) FROM matches").fetchone()[0] == 0
+            cle_bloquee = {"v": False}
             try:
                 sync(conn0, cfg)
             except ApiKeyError as e:
-                # Clé morte ou abîmée → on rouvre l'accueil pour la
-                # remplacer, puis on retente UNE fois. Jamais de crash.
+                # Clé morte ou abîmée → tout se passe DANS la fenêtre :
+                # la page Réglages s'affiche, j'attends la nouvelle clé,
+                # puis je reprends tout seul. Plus jamais de deuxième
+                # fenêtre, jamais de crash.
                 print(f"\n[!] {e}")
-                print("    Je rouvre l'accueil pour remplacer la clé…")
+                journal("Clé API Riot expirée ou invalide — regénère-la "
+                        "sur developer.riotgames.com, puis colle-la dans "
+                        "la page Réglages ci-contre et Enregistre.")
+                toast("Clé API Riot à remplacer",
+                      "Regénère-la sur developer.riotgames.com puis "
+                      "colle-la dans Réglages — je reprends tout seul.")
+                definir_vue("reglages")
+                cle0 = cfg.get("api_key")
+                for _ in range(600):              # jusqu'à 10 minutes
+                    time.sleep(1)
+                    if cfg.get("api_key") and cfg.get("api_key") != cle0:
+                        journal("Nouvelle clé reçue — je relance la "
+                                "synchronisation.")
+                        break
                 try:
-                    if accueil_web(cfg, besoin_id=False, besoin_cle=True,
-                                   besoin_plan=False):
-                        sync(conn0, cfg)
+                    sync(conn0, cfg)
                 except Exception as e2:
-                    print(f"    (toujours bloqué : {e2} — l'appli démarre "
-                          f"quand même, corrige la clé puis relance)")
+                    cle_bloquee["v"] = True
+                    print(f"    (toujours bloqué : {e2} — l'appli tourne "
+                          f"quand même, la clé se change à tout moment "
+                          f"via ⚙ Réglages)")
             except RuntimeError as e:
                 # Jamais bloquer le démarrage : on explique, on continue,
                 # la boucle du coach réessaiera.
@@ -5928,7 +6046,7 @@ def main():
             journal("Synchronisation terminée — je construis le "
                     "dashboard…")
             regen(conn0)
-            definir_vue("dashboard")
+            definir_vue("reglages" if cle_bloquee["v"] else "dashboard")
         except ApiKeyError as e:
             print(f"\n[!] {e}")
             sys.exit(1)
