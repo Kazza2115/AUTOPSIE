@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.13.1"
+__version__ = "1.14.0"
 
 import base64
 import html
@@ -326,7 +326,9 @@ puis ton dashboard s'ouvrira ici même.</p>
         return False
 
     if besoin_id and "#" in reponses.get("riot", ""):
-        cfg["riot_id"], cfg["tag_line"] = reponses["riot"].strip().split("#", 1)
+        _rid, _tag = reponses["riot"].strip().split("#", 1)
+        cfg["riot_id"] = _rid.strip()
+        cfg["tag_line"] = _tag.strip().lstrip("#").strip()
     if besoin_cle and reponses.get("cle"):
         cfg["api_key"] = reponses["cle"].strip().strip('"').strip("'")
     if besoin_plan:
@@ -464,22 +466,19 @@ def riot_get(url: str, key: str):
                 continue
             if e.code == 400:
                 raise ApiKeyError(
-                    f"Riot a répondu 400 (requête invalide) sur "
-                    f"{urllib.parse.urlparse(url).netloc}. En général : "
-                    f"clé mal collée dans config.json (espaces, "
-                    f"guillemets en trop) ou identifiant abîmé. Relance "
-                    f"l'appli : elle rouvre l'accueil pour recoller la "
-                    f"clé proprement."
+                    "Riot a répondu 400 (requête invalide). En général : "
+                    "pseudo ou clé abîmés — espaces, guillemets, ou le "
+                    "#TAG collé dans le mauvais champ. Ouvre ⚙ Réglages "
+                    "et vérifie les champs Joueur et Clés."
                 )
             if e.code in (401, 403):
                 raise ApiKeyError(
-                    f"Riot a refusé la clé ({e.code}) sur "
-                    f"{urllib.parse.urlparse(url).netloc}. Si cette clé "
-                    f"fonctionne dans ton navigateur : relance simplement "
-                    f"l'appli (elle se met à jour toute seule). Sinon : "
-                    f"--reset-key — ou ta Personal Key attend peut-être "
-                    f"encore l'approbation Riot (prends la clé de dev du "
-                    f"tableau de bord en attendant)."
+                    f"Riot a refusé la clé ({e.code}). Regénère-la sur "
+                    f"developer.riotgames.com et colle-la dans ⚙ "
+                    f"Réglages (sans espaces ni guillemets). Une "
+                    f"Personal Key toute neuve peut attendre encore "
+                    f"l'approbation Riot — prends la clé de dev du "
+                    f"tableau de bord en attendant."
                 )
             if e.code == 404:
                 return None
@@ -632,9 +631,11 @@ def sync(conn: sqlite3.Connection, cfg: dict, verbose: bool = True):
         acc = riot_get(f"https://{ROUTING}.api.riotgames.com/riot/account/"
                        f"v1/accounts/by-riot-id/{name_q}/{tag_q}", key)
         if not acc:
-            print("Compte introuvable — vérifie le Riot ID dans config.json "
-                  "(tu as peut-être encore renommé le compte…).")
-            sys.exit(1)
+            raise ApiKeyError(
+                f"Je ne trouve pas « {cfg.get('riot_id', '?')}#"
+                f"{cfg.get('tag_line', '?')} » côté Riot (EUW). Vérifie "
+                f"le pseudo dans ⚙ Réglages, champ Joueur : le nom sans "
+                f"le #, le tag à côté (ou le compte a été renommé).")
         meta_set(conn, "puuid", acc["puuid"])
         return acc["puuid"]
 
@@ -1289,9 +1290,12 @@ def pe_hero(rows, campagne, rank, pool):
     tier = (rank or {}).get("tier", "")
     div = (rank or {}).get("rank", "")
     lp = (rank or {}).get("leaguePoints", 0)
-    obj = (r.get("objectif") or "DIAMOND").upper()
+    obj = (r.get("objectif") or "").upper()
+    if obj not in TIERS:          # objectif auto : le palier au-dessus
+        obj = (TIERS[min(TIERS.index(tier) + 1, 9)]
+               if tier in TIERS else "")
     cur = abs_lp(tier, div, lp) if tier else None
-    obj_abs = abs_lp(obj, "IV", 0)
+    obj_abs = abs_lp(obj, "IV", 0) if obj else None
     rd = (campagne or {}).get("rush_depart") or {}
     dep = rd.get("abs")
     pct, rest = 0, "—"
@@ -1330,7 +1334,8 @@ def pe_hero(rows, campagne, rank, pool):
     art = (f"https://ddragon.leagueoflegends.com/cdn/img/champion/"
            f"splash/{cheval}_0.jpg")
     c_act = couleur_rang(tier) if tier else C["fog"]
-    c_obj = couleur_rang(obj)
+    c_obj = couleur_rang(obj) if obj else C["fog"]
+    obj_nom = f"{TIERS_FR.get(obj, obj)} IV" if obj else "—"
     dep_t = f" · départ : {rd.get('txt')}" if rd.get("txt") else ""
     return f"""<div class="panneau pe">
 <div class="pe-g">
@@ -1353,7 +1358,7 @@ def pe_hero(rows, campagne, rank, pool):
   </div>
   <div class="pe-b">
     <img src="{blason(obj)}" alt="" onerror="this.style.display='none'">
-    <p class="pe-rang" style="color:{c_obj}">{TIERS_FR.get(obj, obj)} IV</p>
+    <p class="pe-rang" style="color:{c_obj}">{obj_nom}</p>
     <p class="pe-lp mono">{rest} LP restants</p>
     <p class="pe-s">objectif · J-{jrest}</p>
   </div>
@@ -1768,7 +1773,11 @@ def rendu_html(rows, deaths, rank, agg, last_sync, campagne=None, demo=False,
         if rank and jours_restants > 0:
             ici = abs_lp(rank.get("tier", ""), rank.get("rank", ""),
                          int(rank.get("leaguePoints", 0) or 0))
-            but = abs_lp("DIAMOND", "IV", 0)
+            obj_t = (rush_cfg().get("objectif") or "").upper()
+            if obj_t not in TIERS:
+                obj_t = (TIERS[min(TIERS.index(rank["tier"]) + 1, 9)]
+                         if rank.get("tier") in TIERS else "")
+            but = abs_lp(obj_t, "IV", 0) if obj_t else None
             restants = (but - ici) if (ici is not None
                                        and but is not None) else 0
             if 0 < restants <= 800:
@@ -1779,7 +1788,8 @@ def rendu_html(rows, deaths, rank, agg, last_sync, campagne=None, demo=False,
                           if par_j <= 30 else
                           "Il faut des doubles : les week-ends décident.")
                 verdicts.append((70, "info", "L'allure du rush",
-                                 f"{restants} LP jusqu'à Diamant IV en "
+                                 f"{restants} LP jusqu'à "
+                                 f"{TIERS_FR.get(obj_t, obj_t)} IV en "
                                  f"{jours_restants} jours, soit "
                                  f"{par_j:.0f} LP/jour. {allure}"))
     except Exception:
@@ -2016,11 +2026,13 @@ def rendu_html(rows, deaths, rank, agg, last_sync, campagne=None, demo=False,
                      "<script>if (location.protocol === 'file:') "
                      f"location.replace('http://127.0.0.1:{port_red}/');"
                      "</script>")
+    titre_joueur = html.escape(str(
+        (CFG_LIVE.get("ref") or {}).get("riot_id") or "coach perso"))
     return f"""<!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
 {garde_fichier}
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Autopsie — Diddy BodyGuard</title>
+<title>Autopsie — {titre_joueur}</title>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap');
 :root {{ --abyss:{C['abyss']}; --panel:{C['panel']}; --line:{C['line']};
@@ -2500,7 +2512,8 @@ PAGES_UI = {"dashboard": "autopsie.html", "conseil": "conseil.html",
 DEMANDES_UI = {"fin_session": False}   # le bouton « Fin de session »
 JOURNAL_UI = []                 # le journal de bord, affiché PAR la fenêtre
 SRV_UI = {"port": None, "ouverte": False}
-CFG_LIVE = {"ref": None}        # le cfg du moteur, pour les réglages à chaud
+CFG_LIVE = {"ref": None}
+ERR_SYNC = {"txt": ""}   # dernière erreur Riot, affichée dans Réglages        # le cfg du moteur, pour les réglages à chaud
 
 
 def journal(txt):
@@ -2843,6 +2856,9 @@ def page_reglages():
     e = html.escape
     pool_t = ", ".join(d.get("pool") or [])
     situ_t = ", ".join(d.get("pool_situationnels") or [])
+    err = (ERR_SYNC.get("txt") or "").strip()
+    banniere = (f"<div class='err'><b>Riot bloque la synchro :</b> "
+                f"{e(err)}</div>" if err else "")
     return f"""<!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -2871,6 +2887,10 @@ input:focus {{ outline:none; border-color:var(--gold); }}
 .case {{ display:flex; align-items:center; gap:10px; margin:8px 0; }}
 .case input {{ width:18px; height:18px; accent-color:#8b7bff; }}
 .n {{ color:var(--fog); font-size:11.5px; }}
+.err {{ background:#2d1020; border:1px solid #ff5d73; color:#ffc2cd;
+  border-radius:10px; padding:11px 13px; margin:0 0 14px;
+  font-size:12.5px; line-height:1.6; }}
+.err b {{ color:#ff5d73; }}
 button {{ width:100%; background:var(--gold); color:#131322; border:0;
   border-radius:9px; padding:13px; font:700 14px system-ui,sans-serif;
   cursor:pointer; margin-top:6px; }}
@@ -2879,7 +2899,21 @@ a {{ color:var(--teal); }}
 <h1>Réglages<b>.</b></h1>
 <p class="sous">Enregistrés dans config.json et appliqués à chaud —
 rien à relancer.</p>
+{banniere}
 <form method="post" action="/reglages">
+<div class="bloc"><h2>Le joueur</h2>
+<div class="deux">
+<div><label>Pseudo Riot (sans le #)</label>
+<input type="text" name="riot_id" placeholder="Nom d'invocateur"
+  value="{e(str(d.get('riot_id') or ''))}"></div>
+<div><label>Tag (après le #)</label>
+<input type="text" name="tag_line" placeholder="EUW"
+  value="{e(str(d.get('tag_line') or ''))}"></div>
+</div>
+<p class="n">Tu peux coller « Nom#TAG » entier dans le premier champ :
+je sépare tout seul. Changer de joueur relance la synchronisation sur
+son compte.</p>
+</div>
 <div class="bloc"><h2>Le rush</h2>
 <div class="deux">
 <div><label>Couvre-feu</label>
@@ -3093,6 +3127,32 @@ def serveur_ui(port_voulu=27315):
             d = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
         except Exception:
             d = {}
+        rid = un("riot_id")
+        tag = un("tag_line").lstrip("#").strip()
+        if "#" in rid:
+            rid, reste = rid.split("#", 1)
+            rid = rid.strip()
+            if reste.strip():
+                tag = reste.strip().lstrip("#").strip()
+        chg_joueur = False
+        if rid and rid != (d.get("riot_id") or ""):
+            d["riot_id"] = rid
+            chg_joueur = True
+        if tag and tag != (d.get("tag_line") or ""):
+            d["tag_line"] = tag
+            chg_joueur = True
+        if chg_joueur:
+            try:    # l'identité change : on oublie l'ancre puuid locale
+                c_ = db_connect()
+                c_.execute("DELETE FROM meta WHERE key IN "
+                           "('puuid','riot_id')")
+                c_.commit()
+                c_.close()
+            except Exception:
+                pass
+            journal(f"Nouveau joueur suivi : {d.get('riot_id')}#"
+                    f"{d.get('tag_line')} — je re-synchronise sur "
+                    f"son compte.")
         r = {**RUSH_DEFAUT, **(d.get("rush") or {})}
         if un("couvre_feu"):
             r["couvre_feu"] = un("couvre_feu")
@@ -3131,7 +3191,8 @@ def serveur_ui(port_voulu=27315):
         if isinstance(vif, dict):
             for k in ("studio", "studio_clips_max", "api_key",
                       "claude_api_key", "rappel_heure", "pool",
-                      "pool_situationnels", "rush"):
+                      "pool_situationnels", "rush", "riot_id",
+                      "tag_line"):
                 if k in d:
                     vif[k] = d[k]
                 elif k in ("claude_api_key", "pool",
@@ -5604,21 +5665,23 @@ def coach(cfg, sync_min=5):
                     regen(conn)
                     if cle_ko["v"] is not None:
                         cle_ko["v"] = None
-                        journal("Clé API valide — on reprend le direct.")
+                        ERR_SYNC["txt"] = ""
+                        journal("Riot répond à nouveau — on reprend "
+                                "le direct.")
                         if VUE_UI["nom"] == "reglages":
                             definir_vue("dashboard")
-                except ApiKeyError:
-                    # Clé expirée en cours de route : on NE s'arrête
-                    # plus. La page Réglages s'ouvre, et la boucle
-                    # réessaie toute seule au tick suivant.
-                    if cfg.get("api_key") != cle_ko["v"]:
-                        cle_ko["v"] = cfg.get("api_key")
-                        journal("Clé API Riot expirée — remplace-la dans "
-                                "⚙ Réglages, je reprends tout seul.")
-                        toast("Clé API Riot expirée",
-                              "Regénère-la sur developer.riotgames.com "
-                              "et colle-la dans ⚙ Réglages — pas besoin "
-                              "de relancer l'appli.")
+                except ApiKeyError as e_k:
+                    # Clé ou pseudo bloqués en cours de route : on NE
+                    # s'arrête plus. La page Réglages s'ouvre avec
+                    # l'erreur, la boucle réessaie au tick suivant.
+                    ERR_SYNC["txt"] = str(e_k)
+                    ident = (cfg.get("api_key"), cfg.get("riot_id"),
+                             cfg.get("tag_line"))
+                    if ident != cle_ko["v"]:
+                        cle_ko["v"] = ident
+                        journal(str(e_k))
+                        toast("Synchro bloquée — ouvre ⚙",
+                              str(e_k)[:160])
                         definir_vue("reglages")
                 except Exception as e:
                     print(f"   (synchro reportée : {e})")
@@ -5875,6 +5938,21 @@ def main():
         return
 
     cfg = load_config(reset_key="--reset-key" in args)
+    # Hygiène du pseudo : « Nom#TAG » collé entier, espaces, # parasites.
+    try:
+        _rid = str(cfg.get("riot_id") or "").strip()
+        _tag = str(cfg.get("tag_line") or "").strip().lstrip("#").strip()
+        if "#" in _rid:
+            _rid, _reste = _rid.split("#", 1)
+            _rid = _rid.strip()
+            if _reste.strip():
+                _tag = _reste.strip().lstrip("#").strip()
+        if _rid:
+            cfg["riot_id"] = _rid
+        if _tag:
+            cfg["tag_line"] = _tag
+    except Exception:
+        pass
     cfg = entretien(cfg, force="--objectif" in args)
     if "--games" in args:
         i = args.index("--games")
@@ -6012,18 +6090,19 @@ def main():
                 # puis je reprends tout seul. Plus jamais de deuxième
                 # fenêtre, jamais de crash.
                 print(f"\n[!] {e}")
-                journal("Clé API Riot expirée ou invalide — regénère-la "
-                        "sur developer.riotgames.com, puis colle-la dans "
-                        "la page Réglages ci-contre et Enregistre.")
-                toast("Clé API Riot à remplacer",
-                      "Regénère-la sur developer.riotgames.com puis "
-                      "colle-la dans Réglages — je reprends tout seul.")
+                ERR_SYNC["txt"] = str(e)
+                journal(str(e))
+                journal("Corrige le champ en cause dans la page Réglages "
+                        "ci-contre, Enregistre — je reprends tout seul.")
+                toast("Synchro bloquée — ouvre ⚙", str(e)[:160])
                 definir_vue("reglages")
-                cle0 = cfg.get("api_key")
+                avant = (cfg.get("api_key"), cfg.get("riot_id"),
+                         cfg.get("tag_line"))
                 for _ in range(600):              # jusqu'à 10 minutes
                     time.sleep(1)
-                    if cfg.get("api_key") and cfg.get("api_key") != cle0:
-                        journal("Nouvelle clé reçue — je relance la "
+                    if (cfg.get("api_key"), cfg.get("riot_id"),
+                            cfg.get("tag_line")) != avant:
+                        journal("Réglages reçus — je relance la "
                                 "synchronisation.")
                         break
                 try:
@@ -6059,6 +6138,8 @@ def main():
                             f"au prochain lancement.")
             journal("Synchronisation terminée — je construis le "
                     "dashboard…")
+            if not cle_bloquee["v"]:
+                ERR_SYNC["txt"] = ""
             regen(conn0)
             definir_vue("reglages" if cle_bloquee["v"] else "dashboard")
         except ApiKeyError as e:
