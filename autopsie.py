@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.16.0"
+__version__ = "1.17.0"
 
 import base64
 import html
@@ -2525,7 +2525,7 @@ PAGES_UI = {"dashboard": "autopsie.html", "conseil": "conseil.html",
             "review": "review.html",
             "dossier": "dossier.html",
             "demarrage": None,   # pages générées, pas des fichiers
-            "reglages": None, "coach": None}
+            "reglages": None, "coach": None, "objectif": None}
 DEMANDES_UI = {"fin_session": False}   # le bouton « Fin de session »
 JOURNAL_UI = []                 # le journal de bord, affiché PAR la fenêtre
 SRV_UI = {"port": None, "ouverte": False}
@@ -2708,7 +2708,8 @@ var libs = { dashboard: "En veille — dashboard",
              bilan: "BILAN DE SESSION",
              review: "AUTOPSIE PROFONDE",
              demarrage: "DÉMARRAGE…", reglages: "RÉGLAGES",
-             dossier: "LE DOSSIER", coach: "LE COACH" };
+             dossier: "LE DOSSIER", coach: "LE COACH",
+             objectif: "TON OBJECTIF" };
 document.getElementById("fin").onclick = function () {
   var b = this;
   b.disabled = true; b.textContent = "Bilan en cours…";
@@ -3010,6 +3011,93 @@ def coach_repondre(question, cfg):
     del fil[:-80]
     coach_fil_sauver()
     return (True, rep)
+
+
+def page_objectif(cfg=None):
+    """LA première question : ton objectif, dans tes mots. Posée dans
+    la fenêtre au démarrage tant qu'elle n'a pas de réponse."""
+    if not isinstance(cfg, dict):
+        cfg = CFG_LIVE.get("ref") or {}
+    e = html.escape
+    nom = e(str(cfg.get("riot_id") or "toi"))
+    return f"""<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ton objectif — Autopsie</title>
+<style>
+:root {{ --abyss:#131322; --panel:#1a1a2e; --line:#2b2b4a;
+  --bone:#f0eef8; --fog:#8d8aa8; --gold:#8b7bff; --teal:#3ddfa8; }}
+* {{ box-sizing:border-box; }}
+body {{ margin:0; background:var(--abyss); color:var(--bone);
+  font:15px/1.6 system-ui,sans-serif; min-height:96vh; display:flex;
+  align-items:center; justify-content:center; padding:20px; }}
+main {{ max-width:600px; width:100%; }}
+h1 {{ font:700 30px "Space Grotesk",system-ui; margin:0 0 6px; }}
+h1 b {{ color:var(--gold); }}
+.sst {{ color:var(--fog); margin:0 0 22px; }}
+textarea {{ width:100%; background:#101024; color:var(--bone);
+  border:1px solid var(--line); border-radius:12px; padding:14px 16px;
+  font:16px system-ui; height:96px; resize:none; }}
+textarea:focus {{ outline:none; border-color:var(--gold); }}
+.ex {{ color:var(--fog); font-size:12.5px; margin:10px 0 18px; }}
+.ex b {{ color:var(--bone); font-weight:600; }}
+button {{ width:100%; background:var(--gold); color:#131322; border:0;
+  border-radius:11px; padding:15px; font:700 15px system-ui;
+  cursor:pointer; }}
+button:hover {{ filter:brightness(1.1); }}
+.pass {{ display:block; text-align:center; color:var(--fog);
+  font-size:12px; margin-top:12px; cursor:pointer;
+  text-decoration:underline; }}
+</style></head><body><main>
+<h1>C'est quoi, ton objectif<b> ?</b></h1>
+<p class="sst">Dis-le avec tes mots, {nom} — tout ton programme va se
+construire autour : le cap, le rythme de LP, les créneaux, le dossier.</p>
+<form method="post" action="/objectif">
+<textarea name="obj" maxlength="200" autofocus placeholder="Écris-le
+comme tu le penses…"></textarea>
+<p class="ex">Par exemple : <b>« Atteindre Diamant avant la fin de la
+saison »</b> · <b>« Remonter Émeraude en jouant propre »</b> ·
+<b>« Arrêter de tilt et finir Platine »</b></p>
+<button type="submit">C'est parti →</button>
+<span class="pass" onclick="document.querySelector('textarea').value=
+'le palier au-dessus de mon rang';document.forms[0].submit()">Je ne
+sais pas encore — vise le palier au-dessus de mon rang</span>
+</form>
+</main></body></html>"""
+
+
+def _poster_objectif(brut):
+    """Enregistre l'objectif réel : disque + moteur, et en déduit le
+    palier visé quand il est nommé."""
+    q = urllib.parse.parse_qs(brut, keep_blank_values=True)
+    obj = (q.get("obj") or [""])[0].strip()[:200]
+    if not obj:
+        return False
+    try:
+        d = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        d = {}
+    d["objectif_reel"] = obj
+    r = d.get("rush") or {}
+    bas = obj.lower()
+    if (r.get("objectif") or "").upper() not in TIERS:
+        for cle_, t_ in PALIERS_SAISIE.items():
+            if cle_ in bas:
+                r["objectif"] = t_
+                break
+    if not (r.get("mot_d_ordre") or "").strip():
+        r["mot_d_ordre"] = obj[:90]
+    r.setdefault("actif", True)
+    d["rush"] = r
+    CONFIG_PATH.write_text(json.dumps(d, indent=2, ensure_ascii=False),
+                           encoding="utf-8")
+    vif = CFG_LIVE.get("ref")
+    if isinstance(vif, dict):
+        vif["objectif_reel"] = obj
+        vif["rush"] = r
+    journal(f"Objectif du joueur : « {obj} » — le programme se "
+            f"construit autour.")
+    return True
 
 
 def page_coach(cfg=None):
@@ -3641,6 +3729,22 @@ def serveur_ui(port_voulu=27315):
                                f"padding:40px'>Réglages non enregistrés"
                                f" : {html.escape(str(e))}</body>"
                                ).encode("utf-8"))
+            elif self.path.split("?")[0] == "/objectif":
+                try:
+                    taille = int(self.headers.get("Content-Length", 0))
+                    brut = self.rfile.read(taille).decode("utf-8")
+                    ok_ = _poster_objectif(brut)
+                    self._rep(200, "text/html", (
+                        "<!doctype html><body style='background:#131322;"
+                        "color:#3ddfa8;font:16px system-ui;display:flex;"
+                        "align-items:center;justify-content:center;"
+                        "height:96vh'>"
+                        + ("C'est noté — je construis ton programme…"
+                           if ok_ else "Dis-moi au moins un mot !")
+                        + "</body>").encode("utf-8"))
+                except Exception as e_:
+                    self._rep(200, "text/plain",
+                              f"pépin : {e_}".encode("utf-8"))
             elif self.path.split("?")[0] == "/coach":
                 try:
                     taille = int(self.headers.get("Content-Length", 0))
@@ -3766,6 +3870,9 @@ def serveur_ui(port_voulu=27315):
             elif chemin == "/page/coach":
                 self._rep(200, "text/html",
                           page_coach().encode("utf-8"))
+            elif chemin == "/page/objectif":
+                self._rep(200, "text/html",
+                          page_objectif().encode("utf-8"))
             elif chemin == "/page/dossier":
                 fich = BASE / "dossier.html"
                 neuf = "neuf=1" in self.path
@@ -6852,9 +6959,28 @@ def main():
             if not cle_bloquee["v"]:
                 ERR_SYNC["txt"] = ""
             regen(conn0)
+            obj_neuf = False
+            if not cle_bloquee["v"]:
+                # LA première question : tant que le joueur n'a pas dit
+                # son objectif (et qu'aucun palier n'est fixé), la
+                # fenêtre le lui demande avant tout le reste.
+                r_now = {**RUSH_DEFAUT, **(cfg.get("rush") or {})}
+                if (not (cfg.get("objectif_reel") or "").strip()
+                        and (r_now.get("objectif") or "").upper()
+                        not in TIERS):
+                    journal("Avant tout : ton objectif. Réponds dans "
+                            "la page ci-contre, tout se construit "
+                            "autour.")
+                    definir_vue("objectif")
+                    for _ in range(600):          # jusqu'à 10 minutes
+                        time.sleep(1)
+                        if (cfg.get("objectif_reel") or "").strip():
+                            obj_neuf = True
+                            break
             if cle_bloquee["v"]:
                 definir_vue("reglages")
-            elif premiere or not (BASE / "dossier.html").exists():
+            elif (premiere or obj_neuf
+                    or not (BASE / "dossier.html").exists()):
                 # Le dossier d'arrivée : SON compte lu, SON programme
                 # calculé — et à la première installation, c'est la
                 # première chose qu'on voit, avant le dashboard.
@@ -6864,7 +6990,8 @@ def main():
                     construire_dossier(conn0, cfg)
                 except Exception as e_:
                     print(f"   (dossier reporté : {e_})")
-                definir_vue("dossier" if premiere else "dashboard")
+                definir_vue("dossier" if (premiere or obj_neuf)
+                            else "dashboard")
             else:
                 definir_vue("dashboard")
         except ApiKeyError as e:
