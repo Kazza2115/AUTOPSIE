@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.14.0"
+__version__ = "1.15.0"
 
 import base64
 import html
@@ -198,6 +198,11 @@ def accueil_web(cfg, besoin_id=True, besoin_cle=True, besoin_plan=True):
   (la clé de développement meurt toutes les 24 h).</p>""")
     bloc_plan = sec(besoin_plan, """
   <p class='titre2'>Ta campagne</p>
+  <label>Ton objectif réel, dans tes mots <span class='n'>(il guide ton
+  dossier d'arrivée — ex. : « atteindre Diamant avant la fin de la
+  saison », « remonter Platine en jouant propre »)</span>
+    <input name='objreel' placeholder='Dis-le comme tu le penses'>
+  </label>
   <label class='radio'><input type='radio' name='plan' value='standard'
     checked onchange="perso.style.display='none'">
     <b>Plan standard</b> — viser le palier au-dessus · 6 parties/j en
@@ -354,7 +359,18 @@ puis ton dashboard s'ouvrira ici même.</p>
             mot = reponses.get("mot", "").strip()
         else:
             typ, palier, fin = "palier", "", str(FIN_DE_SAISON)
-            bs, bw, cf, mot = 6, 10, "20:30", ""
+            bs, bw, cf, mot = 6, 10, "", ""   # couvre-feu : calculé
+        objr = reponses.get("objreel", "").strip()
+        if objr:
+            cfg["objectif_reel"] = objr
+            bas_ = objr.lower()
+            if not palier:
+                for cle_, t_ in PALIERS_SAISIE.items():
+                    if cle_ in bas_:
+                        palier = t_
+                        break
+            if not mot:
+                mot = objr[:90]
         cfg["objectif"] = {"type": typ}
         cfg["rush"] = {"actif": typ != "discipline", "type": typ,
                        "objectif": palier, "fin": fin,
@@ -2507,6 +2523,7 @@ VUE_UI = {"nom": "dashboard"}
 PAGES_UI = {"dashboard": "autopsie.html", "conseil": "conseil.html",
             "ingame": "ingame.html", "bilan": "bilan.html",
             "review": "review.html",
+            "dossier": "dossier.html",
             "demarrage": None,   # pages générées, pas des fichiers
             "reglages": None}
 DEMANDES_UI = {"fin_session": False}   # le bouton « Fin de session »
@@ -2603,10 +2620,12 @@ html,body { margin:0; height:100%; background:var(--abyss); }
 .dot.ingame { background:var(--teal); }
 .dot.bilan { background:var(--blood); }
 #pill { color:var(--fog); letter-spacing:.04em; }
-#reg { margin-left:auto; background:none; border:1px solid var(--line);
+#dos, #reg { background:none; border:1px solid var(--line);
   color:var(--fog); border-radius:7px; font-size:14px; padding:3px 9px;
   cursor:pointer; }
-#reg:hover { color:var(--bone); border-color:var(--gold); }
+#dos { margin-left:auto; }
+#reg { margin-left:10px; }
+#dos:hover, #reg:hover { color:var(--bone); border-color:var(--gold); }
 #cpt { margin-left:10px; background:var(--abyss); color:var(--bone);
   border:1px solid var(--line); border-radius:7px;
   font:600 11px system-ui,sans-serif; padding:4px 8px;
@@ -2643,6 +2662,8 @@ html,body { margin:0; height:100%; background:var(--abyss); }
 <div id="barre">
   <span id="brand" title="Revenir au dashboard">AUTOPSIE<b>.</b></span>
   <span><span class="dot" id="dot"></span><span id="pill">…</span></span>
+  <button id="dos" type="button" title="Le dossier du joueur — ton
+profil, tes chantiers, ton programme">📋</button>
   <button id="reg" type="button" title="Réglages — tout se
 règle ici, plus jamais dans config.json">⚙</button>
   <select id="cpt" title="Choisir le compte affiché (le moteur, lui,
@@ -2683,7 +2704,8 @@ var libs = { dashboard: "En veille — dashboard",
              conseil: "CHAMP SELECT", ingame: "EN PARTIE",
              bilan: "BILAN DE SESSION",
              review: "AUTOPSIE PROFONDE",
-             demarrage: "DÉMARRAGE…", reglages: "RÉGLAGES" };
+             demarrage: "DÉMARRAGE…", reglages: "RÉGLAGES",
+             dossier: "LE DOSSIER" };
 document.getElementById("fin").onclick = function () {
   var b = this;
   b.disabled = true; b.textContent = "Bilan en cours…";
@@ -2714,6 +2736,10 @@ setInterval(chargeComptes, 60000);
 document.getElementById("reg").onclick = function () {
   manuel = true;
   document.getElementById("cadre").src = "/page/reglages";
+};
+document.getElementById("dos").onclick = function () {
+  manuel = true;
+  document.getElementById("cadre").src = "/page/dossier";
 };
 document.getElementById("cpt").onchange = function () {
   if (this.value === "auto") {
@@ -2845,6 +2871,356 @@ def reduire_console():
         pass
 
 
+PROMPT_DOSSIER = (
+    "Tu es un coach d'élite de League of Legends. Un joueur vient "
+    "d'installer AUTOPSIE, son coach personnel. Tu reçois son dossier "
+    "chiffré : rang, winrate, rôle, pool, horaires, forces, lacunes, et "
+    "son objectif écrit avec ses mots. Rédige son DOSSIER D'ARRIVÉE en "
+    "français, tutoiement, direct et chaleureux comme un vrai coach qui "
+    "accueille un nouveau joueur : 1) deux phrases qui résument qui il "
+    "est comme joueur (rang, rôle, style visible dans les chiffres) ; "
+    "2) ce sur quoi il peut s'appuyer ; 3) les deux chantiers "
+    "prioritaires, concrets, tirés des chiffres ; 4) le programme vers "
+    "SON objectif : rythme LP/jour réaliste, créneaux où il gagne, "
+    "couvre-feu. Cite les chiffres. Pas de blabla générique, pas de "
+    "listes à puces : un texte fluide de 220 mots maximum.")
+
+
+def construire_profil(conn, cfg):
+    """Lit le compte (déjà synchronisé) et calcule le profil complet :
+    rôle, pool, forces, lacunes, horaires, couvre-feu conseillé,
+    objectif + rythme. Tout vient de SES parties."""
+    rows = fetch_rows(conn)
+    rank = meta_get(conn, "rank")
+    agg = aggregats(rows) if rows else {"n": 0, "wr": 0, "role": "?",
+                                        "heures": [], "champs": []}
+    pool = pool_auto(rows)
+    tier = (rank or {}).get("tier", "")
+    cib = cibles_pour(agg.get("role", "ADC"), tier or "EMERALD")
+
+    # Forces / lacunes : le même juge que le dashboard
+    forces, lacunes = [], []
+    try:
+        for sev, cls, titre, texte in sorted(
+                verdict_coach(rows, agg, pool, cib, rank),
+                key=lambda x: -x[0]):
+            if cls == "mauvais" and len(lacunes) < 4:
+                lacunes.append((titre, texte))
+            elif cls == "bon" and len(forces) < 3:
+                forces.append((titre, texte))
+    except Exception:
+        pass
+
+    # Horaires : où il gagne, où il fond — et couvre-feu conseillé
+    heures = agg.get("heures") or []
+    bons = sorted([h for h in heures if h[2] >= 5 and h[1] >= 52],
+                  key=lambda h: (-h[1], -h[2]))[:3]
+    wr_glob = agg.get("wr", 50)
+    cf_conseil, pire_nuit = "", None
+    for h0 in (21, 22, 23, 0):
+        tard = [r for r in rows if (r["hour"] >= h0 if h0 >= 12
+                                    else r["hour"] < 3)]
+        if len(tard) >= 8:
+            wrt = round(100 * sum(1 for r in tard if r["win"]) / len(tard))
+            if wrt <= wr_glob - 7:
+                cf_conseil = f"{h0:02d}:00"
+                pire_nuit = (h0, wrt, len(tard))
+                break
+    if not cf_conseil:
+        cf_conseil = "23:00"
+
+    # Objectif : ses mots d'abord, sinon le palier au-dessus
+    r = {**RUSH_DEFAUT, **(cfg.get("rush") or {})}
+    mots = (cfg.get("objectif_reel") or "").strip()
+    obj = (r.get("objectif") or "").upper()
+    if obj not in TIERS and mots:
+        bas = mots.lower()
+        for cle_, t_ in PALIERS_SAISIE.items():
+            if cle_ in bas:
+                obj = t_
+                break
+    if obj not in TIERS:
+        obj = (TIERS[min(TIERS.index(tier) + 1, 9)]
+               if tier in TIERS else "")
+    restants = par_jour = None
+    try:
+        fin = date.fromisoformat(str(r.get("fin") or FIN_DE_SAISON))
+    except Exception:
+        fin = FIN_DE_SAISON
+    jours = max(0, (fin - date.today()).days)
+    if obj and tier:
+        ici = abs_lp(tier, (rank or {}).get("rank", ""),
+                     int((rank or {}).get("leaguePoints", 0) or 0))
+        but = abs_lp(obj, "IV", 0)
+        if ici is not None and but is not None and but > ici:
+            restants = but - ici
+            if jours > 0:
+                par_jour = round(restants / jours, 1)
+
+    return {"rows": len(rows), "rank": rank, "agg": agg, "pool": pool,
+            "forces": forces, "lacunes": lacunes, "bons": bons,
+            "cf_conseil": cf_conseil, "pire_nuit": pire_nuit,
+            "objectif": {"mots": mots, "tier": obj, "restants": restants,
+                         "par_jour": par_jour, "jours": jours,
+                         "fin": str(fin)},
+            "rush": r}
+
+
+def _dossier_auto_config(cfg, profil):
+    """Applique au config.json les réglages calculés — SANS JAMAIS
+    écraser un choix explicite du joueur (on ne remplit que le vide ou
+    ce qui porte l'étiquette auto)."""
+    try:
+        d = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    r = d.get("rush") or {}
+    chg = False
+    if not r.get("couvre_feu") or r.get("couvre_feu_auto"):
+        if r.get("couvre_feu") != profil["cf_conseil"]:
+            r["couvre_feu"] = profil["cf_conseil"]
+            chg = True
+        r["couvre_feu_auto"] = True
+    if profil["bons"]:
+        fen = " · ".join(f"{h}h ({wr} % sur {n})"
+                         for h, wr, n in profil["bons"])
+        for k in ("fenetres_semaine", "fenetres_weekend"):
+            if (not r.get(k) or r.get(k) == RUSH_DEFAUT[k]
+                    or r.get(f"{k}_auto")):
+                if r.get(k) != fen:
+                    r[k] = fen
+                    chg = True
+                r[f"{k}_auto"] = True
+    obj = profil["objectif"]["tier"]
+    if obj in TIERS and not (r.get("objectif") or "").strip():
+        r["objectif"] = obj
+        chg = True
+    if chg:
+        d["rush"] = r
+        try:
+            CONFIG_PATH.write_text(
+                json.dumps(d, indent=2, ensure_ascii=False),
+                encoding="utf-8")
+            vif = CFG_LIVE.get("ref")
+            if isinstance(vif, dict):
+                vif["rush"] = r
+            journal("Programme calculé depuis tes parties : couvre-feu "
+                    f"{r.get('couvre_feu')} · créneaux "
+                    f"{r.get('fenetres_semaine', '—')}.")
+        except Exception:
+            pass
+
+
+def rendu_dossier(profil, cfg, ia_txt=""):
+    agg, rank = profil["agg"], profil["rank"]
+    e = html.escape
+    nom = f"{cfg.get('riot_id', '?')}#{cfg.get('tag_line', '?')}"
+    tier = (rank or {}).get("tier", "")
+    rang_txt = (f"{TIERS_FR.get(tier, tier)} "
+                f"{DIVS_FR.get((rank or {}).get('rank', ''), '')} · "
+                f"{(rank or {}).get('leaguePoints', 0)} LP"
+                if rank else "Rang à découvrir")
+    o = profil["objectif"]
+    obj_l = TIERS_FR.get(o["tier"], o["tier"]) or "le palier au-dessus"
+    allure = ""
+    if o["restants"] and o["par_jour"] is not None:
+        allure = (f"{o['restants']} LP d'ici au {o['fin']} — "
+                  f"{o['par_jour']} LP/jour, c'est le rythme à tenir.")
+    mots_j = (f"<p class='mots'>« {e(o['mots'])} »</p>"
+              if o["mots"] else "")
+    chips_t = "".join(f"<span class='chip t'>{e(c)}</span>"
+                      for c in sorted(profil["pool"].get("tit") or [])[:4])
+    chips_s = "".join(f"<span class='chip s'>{e(c)}</span>"
+                      for c in sorted(profil["pool"].get("situ") or [])[:4])
+    lacs = "".join(f"<div class='pt l'><b>{e(t)}</b><span>{x}</span></div>"
+                   for t, x in profil["lacunes"]) or \
+        "<div class='pt'><span>Encore trop peu de parties en base — " \
+        "les lacunes chiffrées arrivent après quelques sessions.</span></div>"
+    fors = "".join(f"<div class='pt f'><b>{e(t)}</b><span>{x}</span></div>"
+                   for t, x in profil["forces"]) or \
+        "<div class='pt'><span>Joue — tes appuis vont apparaître ici." \
+        "</span></div>"
+    heures_h = "".join(
+        f"<div class='hr'><span class='mono'>{h:02d}h</span>"
+        f"<div class='hb'><i style='width:{wr}%;background:"
+        f"{'#3ddfa8' if wr >= 52 else '#ff5d73'}'></i></div>"
+        f"<span class='hn'>{wr} % · {n} p.</span></div>"
+        for h, wr, n in (agg.get("heures") or [])[:14] if n >= 3)
+    nuit = ""
+    if profil["pire_nuit"]:
+        h0, wrt, n = profil["pire_nuit"]
+        nuit = (f"Après {h0}h, ton winrate tombe à {wrt} % "
+                f"(sur {n} parties). ")
+    bloc_ia = (f"<div class='bloc'><h2>La lecture du coach</h2>"
+               f"<p class='lect'>{ia_txt}</p></div>" if ia_txt else "")
+    r = profil["rush"]
+    return f"""<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Le dossier — {e(nom)}</title>
+<style>
+:root {{ --abyss:#131322; --panel:#1a1a2e; --line:#2b2b4a;
+  --bone:#f0eef8; --fog:#8d8aa8; --gold:#8b7bff; --teal:#3ddfa8;
+  --blood:#ff5d73; }}
+* {{ box-sizing:border-box; }}
+body {{ margin:0; background:var(--abyss); color:var(--bone);
+  font:14px/1.55 system-ui,sans-serif; padding:30px 18px 70px; }}
+main {{ max-width:760px; margin:0 auto; }}
+.mono {{ font-family:"JetBrains Mono",Consolas,monospace; }}
+h1 {{ font:700 30px "Space Grotesk",system-ui,sans-serif; margin:0; }}
+h1 b {{ color:var(--gold); }}
+.sous {{ color:var(--fog); margin:4px 0 20px; }}
+.tuiles {{ display:grid; grid-template-columns:repeat(4,1fr); gap:10px;
+  margin-bottom:14px; }}
+.tu {{ background:var(--panel); border:1px solid var(--line);
+  border-radius:12px; padding:14px 10px; text-align:center; }}
+.tu b {{ display:block; font:700 19px "Space Grotesk",system-ui;
+  color:var(--bone); }}
+.tu span {{ color:var(--fog); font-size:10.5px; text-transform:uppercase;
+  letter-spacing:.14em; }}
+.bloc {{ background:var(--panel); border:1px solid var(--line);
+  border-radius:12px; padding:16px 18px; margin-bottom:12px; }}
+h2 {{ font:700 11px system-ui; text-transform:uppercase;
+  letter-spacing:.18em; color:var(--fog); margin:0 0 10px; }}
+.mots {{ font:600 16px "Space Grotesk",system-ui; color:var(--gold);
+  margin:0 0 6px; }}
+.deux {{ display:grid; grid-template-columns:1fr 1fr; gap:12px; }}
+.pt {{ margin:0 0 10px; }}
+.pt b {{ display:block; font-size:13px; }}
+.pt.l b {{ color:var(--blood); }} .pt.f b {{ color:var(--teal); }}
+.pt span {{ color:var(--fog); font-size:12.5px; }}
+.chip {{ display:inline-block; border-radius:999px; padding:5px 12px;
+  margin:0 6px 6px 0; font:600 12.5px system-ui; }}
+.chip.t {{ background:#241c45; color:#c9bfff; border:1px solid #4b3f8f; }}
+.chip.s {{ background:#10212e; color:#9ad7ff; border:1px solid #27516e; }}
+.hr {{ display:grid; grid-template-columns:34px 1fr 86px; gap:9px;
+  align-items:center; margin:4px 0; }}
+.hb {{ height:9px; background:#101024; border-radius:99px;
+  overflow:hidden; }}
+.hb i {{ display:block; height:100%; }}
+.hn {{ color:var(--fog); font-size:11px; text-align:right; }}
+.lect {{ white-space:pre-wrap; margin:0; line-height:1.7; }}
+.prog td {{ padding:4px 10px 4px 0; color:var(--fog); }}
+.prog td+td {{ color:var(--bone); }}
+#go {{ width:100%; background:var(--gold); color:#131322; border:0;
+  border-radius:11px; padding:15px; font:700 15px system-ui;
+  cursor:pointer; margin-top:8px; }}
+#go:hover {{ filter:brightness(1.1); }}
+</style></head><body><main>
+<h1>Le dossier d'arrivée<b>.</b></h1>
+<p class="sous">{e(nom)} — calculé depuis {profil['rows']} de tes
+parties. C'est TON programme, pas celui d'un autre.</p>
+<div class="tuiles">
+<div class="tu"><b>{rang_txt.split('·')[0].strip()}</b><span>rang</span></div>
+<div class="tu"><b>{agg.get('wr', 0)} %</b><span>winrate · {agg.get('n', 0)} p.</span></div>
+<div class="tu"><b>{e(str(agg.get('role', '?')))}</b><span>rôle détecté</span></div>
+<div class="tu"><b>{obj_l}</b><span>objectif</span></div>
+</div>
+{bloc_ia}
+<div class="bloc"><h2>Ton objectif</h2>
+{mots_j}
+<p style="margin:0;color:var(--fog)">Cap : <b style="color:var(--bone)">
+{obj_l}{' IV' if o['tier'] in TIERS[:7] else ''}</b>. {e(allure)}</p>
+</div>
+<div class="deux">
+<div class="bloc"><h2>Les chantiers</h2>{lacs}</div>
+<div class="bloc"><h2>Tes appuis</h2>{fors}</div>
+</div>
+<div class="bloc"><h2>Ton pool</h2>
+<p style="margin:0 0 8px;color:var(--fog);font-size:12px">Titulaires</p>
+{chips_t or "<span class='hn'>à découvrir après tes premières parties</span>"}
+<p style="margin:8px 0;color:var(--fog);font-size:12px">Situationnels</p>
+{chips_s or "<span class='hn'>—</span>"}
+</div>
+<div class="bloc"><h2>Tes heures</h2>
+{heures_h or "<p class='hn'>Pas encore assez de parties horodatées.</p>"}
+<p style="margin:10px 0 0;color:var(--fog);font-size:12.5px">{nuit}
+Couvre-feu conseillé par tes données : <b class="mono"
+style="color:var(--bone)">{profil['cf_conseil']}</b> · configuré :
+<b class="mono" style="color:var(--bone)">{e(str(r.get('couvre_feu') or '—'))}</b></p>
+</div>
+<div class="bloc"><h2>Le programme</h2>
+<table class="prog">
+<tr><td>Budget</td><td>{r.get('budget_semaine', 6)} parties/j en semaine ·
+{r.get('budget_weekend', 10)} le week-end</td></tr>
+<tr><td>Créneaux</td><td>{e(str(r.get('fenetres_semaine', '—')))}</td></tr>
+<tr><td>Stop-loss</td><td>2 défaites de suite = fin du bloc, sans
+exception</td></tr>
+<tr><td>Le clavier</td><td>muet général minute 0 — il ne gagne pas
+de LP</td></tr>
+</table>
+<button id="go" onclick="this.disabled=true;this.textContent=
+'Ouverture…';fetch('/entrer').catch(function(){{}})">
+Entrer dans l'appli →</button>
+</div>
+</main></body></html>"""
+
+
+def construire_dossier(conn, cfg):
+    """Construit BASE/dossier.html : le profil chiffré, les réglages
+    auto, et la lecture du coach (IA si clé, sinon version maison)."""
+    profil = construire_profil(conn, cfg)
+    _dossier_auto_config(cfg, profil)
+    profil["rush"] = {**RUSH_DEFAUT, **(CFG_LIVE.get("ref") or cfg).get(
+        "rush", {})} if isinstance(CFG_LIVE.get("ref"), dict) else \
+        profil["rush"]
+    ia_txt = ""
+    if (cfg.get("claude_api_key") or "").strip() and profil["rows"] >= 10:
+        agg = profil["agg"]
+        rap = [f"Joueur : {cfg.get('riot_id')}#{cfg.get('tag_line')}",
+               f"Rang : {(profil['rank'] or {}).get('tier', '?')} "
+               f"{(profil['rank'] or {}).get('rank', '')} "
+               f"{(profil['rank'] or {}).get('leaguePoints', 0)} LP",
+               f"Winrate : {agg.get('wr')} % sur {agg.get('n')} parties "
+               f"(20 dernières : {agg.get('r20_wr')} %)",
+               f"Rôle : {agg.get('role')}",
+               "Pool : " + ", ".join(sorted(profil["pool"].get("tit")
+                                            or [])),
+               f"Objectif du joueur, ses mots : "
+               f"{profil['objectif']['mots'] or '(non précisé)'}",
+               f"Cap calculé : {profil['objectif']['tier']} — "
+               f"{profil['objectif']['restants']} LP restants, "
+               f"{profil['objectif']['par_jour']} LP/jour d'ici "
+               f"{profil['objectif']['fin']}",
+               f"Couvre-feu conseillé : {profil['cf_conseil']}",
+               "Meilleures heures : " + " · ".join(
+                   f"{h}h {wr}% ({n}p)" for h, wr, n in profil["bons"]),
+               "Lacunes : " + " | ".join(
+                   f"{t} — {x}" for t, x in profil["lacunes"]),
+               "Forces : " + " | ".join(
+                   f"{t} — {x}" for t, x in profil["forces"])]
+        try:
+            ia_txt = bilan_ia(cfg, "\n".join(rap),
+                              systeme=PROMPT_DOSSIER) or ""
+        except Exception as e_:
+            print(f"   (lecture IA du dossier indisponible : {e_})")
+    if not ia_txt:
+        agg = profil["agg"]
+        morceaux = []
+        if profil["rank"]:
+            morceaux.append(
+                f"Tu arrives en {TIERS_FR.get((profil['rank'] or {}).get('tier', ''), '?')} "
+                f"avec {agg.get('wr')} % de victoires sur "
+                f"{agg.get('n')} parties — le juge, maintenant, "
+                f"ce sont tes chiffres.")
+        if profil["lacunes"]:
+            morceaux.append(f"Chantier n°1 : "
+                            f"{profil['lacunes'][0][0].lower()}.")
+        if profil["bons"]:
+            h, wr, n = profil["bons"][0]
+            morceaux.append(f"Ton heure en or : {h}h "
+                            f"({wr} % sur {n} parties).")
+        if profil["objectif"]["par_jour"]:
+            morceaux.append(
+                f"Cap : {TIERS_FR.get(profil['objectif']['tier'], '')} — "
+                f"{profil['objectif']['par_jour']} LP/jour suffisent. "
+                f"Régulier bat brillant.")
+        ia_txt = " ".join(morceaux)
+    html_ = rendu_dossier(profil, cfg, ia_txt=html.escape(ia_txt))
+    (BASE / "dossier.html").write_text(html_, encoding="utf-8")
+    return profil
+
+
 def page_reglages():
     """Le formulaire Réglages, prérempli depuis config.json (les clés
     ne sont jamais réaffichées : vide = inchangée)."""
@@ -2910,9 +3286,13 @@ rien à relancer.</p>
 <input type="text" name="tag_line" placeholder="EUW"
   value="{e(str(d.get('tag_line') or ''))}"></div>
 </div>
+<label>Ton objectif réel, dans tes mots</label>
+<input type="text" name="objectif_reel"
+  placeholder="Ex. : atteindre Diamant avant la fin de la saison"
+  value="{e(str(d.get('objectif_reel') or ''))}">
 <p class="n">Tu peux coller « Nom#TAG » entier dans le premier champ :
 je sépare tout seul. Changer de joueur relance la synchronisation sur
-son compte.</p>
+son compte ; changer d'objectif recalcule le programme.</p>
 </div>
 <div class="bloc"><h2>Le rush</h2>
 <div class="deux">
@@ -3011,6 +3391,9 @@ def serveur_ui(port_voulu=27315):
             elif chemin == "/fin-session":
                 DEMANDES_UI["fin_session"] = True
                 self._rep(200, "application/json", b'{"ok": true}')
+            elif chemin == "/entrer":
+                definir_vue("dashboard")
+                self._rep(200, "application/json", b'{"ok": true}')
             elif chemin == "/autopsier":
                 qs = urllib.parse.parse_qs(
                     urllib.parse.urlparse(self.path).query)
@@ -3088,6 +3471,29 @@ def serveur_ui(port_voulu=27315):
             elif chemin == "/page/reglages":
                 self._rep(200, "text/html",
                           page_reglages().encode("utf-8"))
+            elif chemin == "/page/dossier":
+                fich = BASE / "dossier.html"
+                neuf = "neuf=1" in self.path
+                vieux = (not fich.exists()
+                         or time.time() - fich.stat().st_mtime > 6 * 3600)
+                if neuf or vieux:
+                    try:
+                        cfg_d = CFG_LIVE.get("ref")
+                        if not isinstance(cfg_d, dict):
+                            cfg_d = json.loads(CONFIG_PATH.read_text(
+                                encoding="utf-8"))
+                        c_ = db_connect()
+                        construire_dossier(c_, cfg_d)
+                        c_.close()
+                    except Exception as e_:
+                        journal(f"Dossier impossible pour l'instant : "
+                                f"{e_}")
+                if fich.exists():
+                    self._rep(200, "text/html", fich.read_bytes())
+                else:
+                    self._rep(404, "text/plain",
+                              "pas encore de dossier — lance une "
+                              "synchronisation d'abord".encode("utf-8"))
             elif chemin.startswith("/clips/"):
                 mx = chemin.split("/")
                 sain = (len(mx) == 4 and ".." not in chemin
@@ -3153,6 +3559,16 @@ def serveur_ui(port_voulu=27315):
             journal(f"Nouveau joueur suivi : {d.get('riot_id')}#"
                     f"{d.get('tag_line')} — je re-synchronise sur "
                     f"son compte.")
+        objr = un("objectif_reel")
+        if objr and objr != (d.get("objectif_reel") or ""):
+            d["objectif_reel"] = objr
+            bas_ = objr.lower()
+            for cle_, t_ in PALIERS_SAISIE.items():
+                if cle_ in bas_:
+                    r0 = d.get("rush") or {}
+                    r0["objectif"] = t_
+                    d["rush"] = r0
+                    break
         r = {**RUSH_DEFAUT, **(d.get("rush") or {})}
         if un("couvre_feu"):
             r["couvre_feu"] = un("couvre_feu")
@@ -3192,7 +3608,7 @@ def serveur_ui(port_voulu=27315):
             for k in ("studio", "studio_clips_max", "api_key",
                       "claude_api_key", "rappel_heure", "pool",
                       "pool_situationnels", "rush", "riot_id",
-                      "tag_line"):
+                      "tag_line", "objectif_reel"):
                 if k in d:
                     vif[k] = d[k]
                 elif k in ("claude_api_key", "pool",
@@ -6141,7 +6557,21 @@ def main():
             if not cle_bloquee["v"]:
                 ERR_SYNC["txt"] = ""
             regen(conn0)
-            definir_vue("reglages" if cle_bloquee["v"] else "dashboard")
+            if cle_bloquee["v"]:
+                definir_vue("reglages")
+            elif premiere or not (BASE / "dossier.html").exists():
+                # Le dossier d'arrivée : SON compte lu, SON programme
+                # calculé — et à la première installation, c'est la
+                # première chose qu'on voit, avant le dashboard.
+                journal("Je rédige le dossier du joueur — profil, "
+                        "chantiers, horaires, programme…")
+                try:
+                    construire_dossier(conn0, cfg)
+                except Exception as e_:
+                    print(f"   (dossier reporté : {e_})")
+                definir_vue("dossier" if premiere else "dashboard")
+            else:
+                definir_vue("dashboard")
         except ApiKeyError as e:
             print(f"\n[!] {e}")
             sys.exit(1)
