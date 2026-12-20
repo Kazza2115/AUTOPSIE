@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.13.0"
+__version__ = "1.13.1"
 
 import base64
 import html
@@ -2003,8 +2003,22 @@ def rendu_html(rows, deaths, rank, agg, last_sync, campagne=None, demo=False,
             "<th>WR ensemble</th><th>WR sans</th><th>Écart</th></tr>"
             + "".join(dl) + "</table></div>")
 
+    # Garde-fou : si cette page est ouverte directement depuis le
+    # dossier (vieux lanceur qui ouvrait le fichier à chaque démarrage),
+    # elle rebondit d'elle-même dans la vraie fenêtre de l'appli.
+    port_red = 27315
+    try:
+        port_red = int((CFG_LIVE.get("ref") or {}).get("port_ui",
+                                                       27315) or 27315)
+    except Exception:
+        pass
+    garde_fichier = ("" if demo else
+                     "<script>if (location.protocol === 'file:') "
+                     f"location.replace('http://127.0.0.1:{port_red}/');"
+                     "</script>")
     return f"""<!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
+{garde_fichier}
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Autopsie — Diddy BodyGuard</title>
 <style>
