@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.17.1"
+__version__ = "1.17.2"
 
 import base64
 import html
@@ -3422,6 +3422,7 @@ def rendu_dossier(profil, cfg, ia_txt=""):
                f"<p class='lect'>{ia_txt}</p></div>" if ia_txt else "")
     r = profil["rush"]
     return f"""<!doctype html>
+<!-- autopsie v{__version__} -->
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Le dossier — {e(nom)}</title>
@@ -3912,7 +3913,10 @@ def serveur_ui(port_voulu=27315):
                 fich = BASE / "dossier.html"
                 neuf = "neuf=1" in self.path
                 vieux = (not fich.exists()
-                         or time.time() - fich.stat().st_mtime > 6 * 3600)
+                         or time.time() - fich.stat().st_mtime > 6 * 3600
+                         or f"autopsie v{__version__}" not in
+                         fich.read_text(encoding="utf-8",
+                                        errors="ignore")[:200])
                 if neuf or vieux:
                     try:
                         cfg_d = CFG_LIVE.get("ref")
