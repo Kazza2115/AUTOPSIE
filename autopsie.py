@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.17.0"
+__version__ = "1.17.1"
 
 import base64
 import html
@@ -786,7 +786,8 @@ def fetch_rows(conn):
     cur = conn.execute("""SELECT match_id, ts, duration, champion, win, kills,
         deaths, assists, cs, cs_min, kp, position, remake, protocol,
         opp_adc, opp_supp
-        FROM matches WHERE remake=0 ORDER BY ts""")
+        FROM matches WHERE remake=0 AND (queue IS NULL OR queue=420)
+        ORDER BY ts""")
     cols = [c[0] for c in cur.description]
     rows = [dict(zip(cols, r)) for r in cur.fetchall()]
     for r in rows:
@@ -2930,9 +2931,15 @@ def coach_contexte(cfg):
                           f"{rk.get('leaguePoints', 0)} LP "
                           f"({rk.get('wins')}V/{rk.get('losses')}D)")
         agg = p["agg"]
-        lignes.append(f"Winrate saison {agg.get('wr')} % sur "
-                      f"{agg.get('n')} p. · 20 dernières : "
-                      f"{agg.get('r20_wr')} % · rôle {agg.get('role')}")
+        v_, d_ = int(rk.get("wins") or 0), int(rk.get("losses") or 0)
+        if v_ + d_ > 0:
+            lignes.append(f"Saison classée : {v_}V/{d_}D "
+                          f"({round(100 * v_ / (v_ + d_))} %) sur "
+                          f"{v_ + d_} parties")
+        lignes.append(f"Forme récente : {agg.get('r20_wr')} % sur les "
+                      f"20 dernières · base analysée en détail : "
+                      f"{agg.get('n')} parties ({agg.get('wr')} %) · "
+                      f"rôle {agg.get('role')}")
         o = p["objectif"]
         lignes.append(f"Objectif : {o['mots'] or '(non précisé)'} → cap "
                       f"{o['tier']}" + (f", {o['restants']} LP restants, "
@@ -3305,7 +3312,19 @@ def construire_profil(conn, cfg):
             if jours > 0:
                 par_jour = round(restants / jours, 1)
 
-    return {"rows": len(rows), "rank": rank, "agg": agg, "pool": pool,
+    # Les VRAIS totaux de saison viennent du rang (V+D classées) —
+    # la base locale, elle, n'est que la loupe sur les dernières parties.
+    saison = None
+    try:
+        v_, d_ = int((rank or {}).get("wins") or 0), \
+            int((rank or {}).get("losses") or 0)
+        if v_ + d_ > 0:
+            saison = {"v": v_, "d": d_, "n": v_ + d_,
+                      "wr": round(100 * v_ / (v_ + d_))}
+    except Exception:
+        pass
+    return {"rows": len(rows), "saison": saison,
+            "rank": rank, "agg": agg, "pool": pool,
             "forces": forces, "lacunes": lacunes, "bons": bons,
             "cf_conseil": cf_conseil, "pire_nuit": pire_nuit,
             "objectif": {"mots": mots, "tier": obj, "restants": restants,
@@ -3456,11 +3475,20 @@ h2 {{ font:700 11px system-ui; text-transform:uppercase;
 #go:hover {{ filter:brightness(1.1); }}
 </style></head><body><main>
 <h1>Le dossier d'arrivée<b>.</b></h1>
-<p class="sous">{e(nom)} — calculé depuis {profil['rows']} de tes
-parties. C'est TON programme, pas celui d'un autre.</p>
+<p class="sous">{e(nom)} — {(
+    f"{profil['saison']['n']} parties classées cette saison "
+    f"({profil['saison']['v']}V·{profil['saison']['d']}D), dont les "
+    f"{profil['rows']} dernières passées au microscope."
+    if profil.get('saison') else
+    f"les {profil['rows']} dernières parties passées au microscope.")}
+C'est TON programme, pas celui d'un autre.</p>
 <div class="tuiles">
 <div class="tu"><b>{rang_txt.split('·')[0].strip()}</b><span>rang</span></div>
-<div class="tu"><b>{agg.get('wr', 0)} %</b><span>winrate · {agg.get('n', 0)} p.</span></div>
+<div class="tu"><b>{(profil.get('saison') or {}).get('wr',
+    agg.get('wr', 0))} %</b><span>{(
+    f"winrate saison · {profil['saison']['n']} p."
+    if profil.get('saison') else
+    f"winrate · {agg.get('n', 0)} p. analysées")}</span></div>
 <div class="tu"><b>{e(str(agg.get('role', '?')))}</b><span>rôle détecté</span></div>
 <div class="tu"><b>{obj_l}</b><span>objectif</span></div>
 </div>
@@ -3519,8 +3547,14 @@ def construire_dossier(conn, cfg):
                f"Rang : {(profil['rank'] or {}).get('tier', '?')} "
                f"{(profil['rank'] or {}).get('rank', '')} "
                f"{(profil['rank'] or {}).get('leaguePoints', 0)} LP",
-               f"Winrate : {agg.get('wr')} % sur {agg.get('n')} parties "
-               f"(20 dernières : {agg.get('r20_wr')} %)",
+               f"Saison classée : "
+               f"{(profil.get('saison') or {}).get('v', '?')}V/"
+               f"{(profil.get('saison') or {}).get('d', '?')}D "
+               f"({(profil.get('saison') or {}).get('wr', '?')} %) — "
+               f"c'est le total officiel ; la base analysée en détail "
+               f"couvre les {agg.get('n')} dernières parties "
+               f"({agg.get('wr')} %, 20 dernières : "
+               f"{agg.get('r20_wr')} %)",
                f"Rôle : {agg.get('role')}",
                "Pool : " + ", ".join(sorted(profil["pool"].get("tit")
                                             or [])),
@@ -3546,11 +3580,12 @@ def construire_dossier(conn, cfg):
         agg = profil["agg"]
         morceaux = []
         if profil["rank"]:
+            s_ = profil.get("saison") or {}
             morceaux.append(
                 f"Tu arrives en {TIERS_FR.get((profil['rank'] or {}).get('tier', ''), '?')} "
-                f"avec {agg.get('wr')} % de victoires sur "
-                f"{agg.get('n')} parties — le juge, maintenant, "
-                f"ce sont tes chiffres.")
+                f"avec {s_.get('wr', agg.get('wr'))} % de victoires sur "
+                f"{s_.get('n', agg.get('n'))} parties classées — le "
+                f"juge, maintenant, ce sont tes chiffres.")
         if profil["lacunes"]:
             morceaux.append(f"Chantier n°1 : "
                             f"{profil['lacunes'][0][0].lower()}.")
