@@ -26,7 +26,7 @@ Usage :
                                    # pour un verdict rédigé sur TA session
 """
 
-__version__ = "1.15.0"
+__version__ = "1.16.0"
 
 import base64
 import html
@@ -2525,7 +2525,7 @@ PAGES_UI = {"dashboard": "autopsie.html", "conseil": "conseil.html",
             "review": "review.html",
             "dossier": "dossier.html",
             "demarrage": None,   # pages générées, pas des fichiers
-            "reglages": None}
+            "reglages": None, "coach": None}
 DEMANDES_UI = {"fin_session": False}   # le bouton « Fin de session »
 JOURNAL_UI = []                 # le journal de bord, affiché PAR la fenêtre
 SRV_UI = {"port": None, "ouverte": False}
@@ -2620,12 +2620,13 @@ html,body { margin:0; height:100%; background:var(--abyss); }
 .dot.ingame { background:var(--teal); }
 .dot.bilan { background:var(--blood); }
 #pill { color:var(--fog); letter-spacing:.04em; }
-#dos, #reg { background:none; border:1px solid var(--line);
+#cha, #dos, #reg { background:none; border:1px solid var(--line);
   color:var(--fog); border-radius:7px; font-size:14px; padding:3px 9px;
   cursor:pointer; }
-#dos { margin-left:auto; }
-#reg { margin-left:10px; }
-#dos:hover, #reg:hover { color:var(--bone); border-color:var(--gold); }
+#cha { margin-left:auto; }
+#dos, #reg { margin-left:10px; }
+#cha:hover, #dos:hover, #reg:hover { color:var(--bone);
+  border-color:var(--gold); }
 #cpt { margin-left:10px; background:var(--abyss); color:var(--bone);
   border:1px solid var(--line); border-radius:7px;
   font:600 11px system-ui,sans-serif; padding:4px 8px;
@@ -2662,6 +2663,8 @@ html,body { margin:0; height:100%; background:var(--abyss); }
 <div id="barre">
   <span id="brand" title="Revenir au dashboard">AUTOPSIE<b>.</b></span>
   <span><span class="dot" id="dot"></span><span id="pill">…</span></span>
+  <button id="cha" type="button" title="Parler au coach — il connaît
+ton dossier">💬</button>
   <button id="dos" type="button" title="Le dossier du joueur — ton
 profil, tes chantiers, ton programme">📋</button>
   <button id="reg" type="button" title="Réglages — tout se
@@ -2705,7 +2708,7 @@ var libs = { dashboard: "En veille — dashboard",
              bilan: "BILAN DE SESSION",
              review: "AUTOPSIE PROFONDE",
              demarrage: "DÉMARRAGE…", reglages: "RÉGLAGES",
-             dossier: "LE DOSSIER" };
+             dossier: "LE DOSSIER", coach: "LE COACH" };
 document.getElementById("fin").onclick = function () {
   var b = this;
   b.disabled = true; b.textContent = "Bilan en cours…";
@@ -2740,6 +2743,10 @@ document.getElementById("reg").onclick = function () {
 document.getElementById("dos").onclick = function () {
   manuel = true;
   document.getElementById("cadre").src = "/page/dossier";
+};
+document.getElementById("cha").onclick = function () {
+  manuel = true;
+  document.getElementById("cadre").src = "/page/coach";
 };
 document.getElementById("cpt").onchange = function () {
   if (this.value === "auto") {
@@ -2869,6 +2876,259 @@ def reduire_console():
             ctypes.windll.user32.ShowWindow(h, 6)    # SW_MINIMIZE
     except Exception:
         pass
+
+
+PROMPT_CHAT = (
+    "Tu es LE COACH — le coach personnel de League of Legends intégré "
+    "à AUTOPSIE, l'appli du joueur. Tu discutes avec lui comme un vrai "
+    "coach : français, tutoiement, direct, chaleureux, zéro blabla. Tu "
+    "as son dossier chiffré sous les yeux (ci-dessous) : appuie-toi "
+    "sur SES chiffres dès que c'est pertinent, cite-les. Réponds court "
+    "(moins de 150 mots) sauf si on te demande une analyse détaillée. "
+    "Draft, macro, micro, mental, plan de session : tout ça est ton "
+    "terrain. Tu ne donnes jamais de conseil de triche, de script ou "
+    "d'outil interdit par Riot. Si la question sort du jeu, réponds "
+    "en une phrase et ramène au coaching.")
+
+
+COACH_FIL = {"msgs": None, "occupe": False}
+
+
+def coach_fil():
+    if COACH_FIL["msgs"] is None:
+        try:
+            COACH_FIL["msgs"] = json.loads(
+                (BASE / "coach-fil.json").read_text(encoding="utf-8"))
+        except Exception:
+            COACH_FIL["msgs"] = []
+    return COACH_FIL["msgs"]
+
+
+def coach_fil_sauver():
+    try:
+        (BASE / "coach-fil.json").write_text(
+            json.dumps(COACH_FIL["msgs"][-80:], ensure_ascii=False),
+            encoding="utf-8")
+    except Exception:
+        pass
+
+
+def coach_contexte(cfg):
+    """Le dossier compact du joueur, injecté à chaque message pour que
+    le coach parle de LUI, pas en général."""
+    lignes = [f"Joueur : {cfg.get('riot_id', '?')}#"
+              f"{cfg.get('tag_line', '?')}"]
+    try:
+        conn = db_connect()
+        p = construire_profil(conn, cfg)
+        rows = fetch_rows(conn)
+        conn.close()
+        rk = p["rank"] or {}
+        if rk:
+            lignes.append(f"Rang : {rk.get('tier')} {rk.get('rank')} "
+                          f"{rk.get('leaguePoints', 0)} LP "
+                          f"({rk.get('wins')}V/{rk.get('losses')}D)")
+        agg = p["agg"]
+        lignes.append(f"Winrate saison {agg.get('wr')} % sur "
+                      f"{agg.get('n')} p. · 20 dernières : "
+                      f"{agg.get('r20_wr')} % · rôle {agg.get('role')}")
+        o = p["objectif"]
+        lignes.append(f"Objectif : {o['mots'] or '(non précisé)'} → cap "
+                      f"{o['tier']}" + (f", {o['restants']} LP restants, "
+                                        f"{o['par_jour']} LP/j d'ici "
+                                        f"{o['fin']}"
+                                        if o.get("restants") else ""))
+        lignes.append("Pool : " + ", ".join(sorted(p["pool"].get("tit")
+                                                   or [])))
+        if p["lacunes"]:
+            lignes.append("Chantiers : " + " | ".join(
+                f"{t} ({x})" for t, x in p["lacunes"][:3]))
+        r = p["rush"]
+        lignes.append(f"Règles : stop à 2 défaites de suite · couvre-feu "
+                      f"{r.get('couvre_feu') or '—'} · budget "
+                      f"{r.get('budget_semaine')}/j sem, "
+                      f"{r.get('budget_weekend')} we")
+        dern = rows[-5:]
+        if dern:
+            lignes.append("5 dernières parties : " + " · ".join(
+                f"{x['champion']} {'V' if x['win'] else 'D'} "
+                f"{x['kills']}/{x['deaths']}/{x['assists']}"
+                for x in dern))
+        lignes.append(f"Aujourd'hui : {agg.get('auj', 0)} partie(s) "
+                      f"jouée(s). Date : {date.today()} · saison finie "
+                      f"le {FIN_DE_SAISON}.")
+    except Exception as e_:
+        lignes.append(f"(dossier momentanément illisible : {e_})")
+    return "\n".join(lignes)
+
+
+def claude_chat(cfg, systeme, messages):
+    """Appel conversationnel à l'API Anthropic (fil complet)."""
+    key = (cfg.get("claude_api_key") or "").strip()
+    if not key:
+        raise RuntimeError("pas de clé")
+    corps = json.dumps({
+        "model": cfg.get("claude_model", "claude-haiku-4-5"),
+        "max_tokens": 600,
+        "system": systeme,
+        "messages": messages,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.anthropic.com/v1/messages", data=corps,
+        headers={"x-api-key": key, "anthropic-version": "2023-06-01",
+                 "content-type": "application/json"})
+    with urllib.request.urlopen(req, timeout=90) as resp:
+        rep = json.loads(resp.read().decode("utf-8"))
+    txt = "".join(b.get("text", "") for b in rep.get("content", []))
+    if not txt.strip():
+        raise RuntimeError("réponse vide")
+    return txt.strip()
+
+
+def coach_repondre(question, cfg):
+    """Un tour de conversation : contexte frais + fil récent → réponse.
+    Rend (ok, texte)."""
+    if not (cfg.get("claude_api_key") or "").strip():
+        return (False, "Pas de clé Claude configurée — ouvre ⚙ Réglages "
+                       "→ Les clés, colle ta clé sk-ant-…, Enregistre, "
+                       "et reviens me parler.")
+    fil = coach_fil()
+    fil.append({"role": "user", "txt": question,
+                "t": time.strftime("%H:%M")})
+    msgs = [{"role": "user" if m["role"] == "user" else "assistant",
+             "content": m["txt"]} for m in fil[-12:]]
+    systeme = (PROMPT_CHAT + "\n\nLE DOSSIER DU JOUEUR, à jour :\n"
+               + coach_contexte(cfg))
+    try:
+        rep = claude_chat(cfg, systeme, msgs)
+    except Exception as e_:
+        fil.pop()
+        return (False, f"Le coach n'a pas pu répondre ({e_}). Vérifie "
+                       f"la clé Claude dans ⚙, puis réessaie.")
+    fil.append({"role": "coach", "txt": rep,
+                "t": time.strftime("%H:%M")})
+    del fil[:-80]
+    coach_fil_sauver()
+    return (True, rep)
+
+
+def page_coach(cfg=None):
+    """La page de conversation avec le coach, dans la fenêtre."""
+    if not isinstance(cfg, dict):
+        cfg = CFG_LIVE.get("ref")
+    if not isinstance(cfg, dict):
+        try:
+            cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            cfg = {}
+    e = html.escape
+    a_cle = bool((cfg.get("claude_api_key") or "").strip())
+    bulles = "".join(
+        f"<div class='b {'moi' if m['role'] == 'user' else 'co'}'>"
+        f"<span class='qui'>{'Toi' if m['role'] == 'user' else 'Le coach'}"
+        f" · {e(str(m.get('t', '')))}</span>{e(m['txt'])}</div>"
+        for m in coach_fil()[-40:])
+    sans_cle = ("" if a_cle else
+                "<div class='avert'>Le coach parle quand une clé Claude "
+                "est en place : ⚙ Réglages → Les clés → colle ta clé "
+                "sk-ant-… → Enregistrer. Puis reviens ici.</div>")
+    return f"""<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Le coach — Autopsie</title>
+<style>
+:root {{ --abyss:#131322; --panel:#1a1a2e; --line:#2b2b4a;
+  --bone:#f0eef8; --fog:#8d8aa8; --gold:#8b7bff; --teal:#3ddfa8; }}
+* {{ box-sizing:border-box; }}
+html, body {{ height:100%; }}
+body {{ margin:0; background:var(--abyss); color:var(--bone);
+  font:14px/1.55 system-ui,sans-serif; display:flex;
+  flex-direction:column; }}
+header {{ padding:18px 22px 10px; }}
+h1 {{ font:700 22px "Space Grotesk",system-ui; margin:0; }}
+h1 b {{ color:var(--gold); }}
+.sst {{ color:var(--fog); font-size:12px; margin:2px 0 0; }}
+#fil {{ flex:1; overflow-y:auto; padding:10px 22px; }}
+.b {{ max-width:76%; border:1px solid var(--line); border-radius:13px;
+  padding:10px 14px; margin:0 0 10px; white-space:pre-wrap; }}
+.b .qui {{ display:block; font-size:10.5px; color:var(--fog);
+  text-transform:uppercase; letter-spacing:.12em; margin-bottom:4px; }}
+.b.co {{ background:var(--panel); margin-right:auto; }}
+.b.moi {{ background:#241c45; border-color:#4b3f8f; margin-left:auto; }}
+.b.attente {{ color:var(--fog); font-style:italic; }}
+.avert {{ background:#241c45; border:1px solid #4b3f8f; color:#c9bfff;
+  border-radius:11px; padding:12px 14px; margin:0 0 10px;
+  font-size:13px; }}
+form {{ display:flex; gap:10px; padding:12px 22px 18px; }}
+textarea {{ flex:1; background:#101024; color:var(--bone);
+  border:1px solid var(--line); border-radius:11px; padding:11px 13px;
+  font:14px system-ui; resize:none; height:52px; }}
+textarea:focus {{ outline:none; border-color:var(--gold); }}
+#env {{ background:var(--gold); color:#131322; border:0;
+  border-radius:11px; padding:0 22px; font:700 14px system-ui;
+  cursor:pointer; }}
+#env:disabled {{ opacity:.5; cursor:wait; }}
+</style></head><body>
+<header><h1>Le coach<b>.</b></h1>
+<p class="sst">Il connaît ton dossier : rang, pool, chantiers, règles
+du rush. Pose ta question comme à un coach humain.</p></header>
+<div id="fil">{sans_cle}{bulles or
+    "<div class='b co'><span class='qui'>Le coach</span>Je suis là. " +
+    "Draft, macro, mental, plan de session — qu'est-ce qu'on " +
+    "travaille ?</div>"}</div>
+<form id="f">
+<textarea id="q" placeholder="Ta question… (Entrée pour envoyer)"
+ maxlength="1500"></textarea>
+<button id="env" type="submit">Envoyer</button>
+</form>
+<script>
+var fil = document.getElementById("fil");
+var q = document.getElementById("q");
+var env = document.getElementById("env");
+fil.scrollTop = fil.scrollHeight;
+function bulle(cls, qui, txt) {{
+  var d = document.createElement("div");
+  d.className = "b " + cls;
+  var s = document.createElement("span");
+  s.className = "qui"; s.textContent = qui;
+  d.appendChild(s);
+  d.appendChild(document.createTextNode(txt));
+  fil.appendChild(d);
+  fil.scrollTop = fil.scrollHeight;
+  return d;
+}}
+function envoyer() {{
+  var t = q.value.trim();
+  if (!t || env.disabled) return;
+  q.value = "";
+  bulle("moi", "Toi", t);
+  var att = bulle("co attente", "Le coach", "… il regarde ton dossier");
+  env.disabled = true;
+  fetch("/coach", {{ method: "POST",
+    headers: {{ "Content-Type": "application/x-www-form-urlencoded" }},
+    body: "q=" + encodeURIComponent(t) }})
+  .then(function (r) {{ return r.json(); }})
+  .then(function (j) {{
+    att.remove();
+    bulle("co", "Le coach", j.txt || "…");
+    env.disabled = false; q.focus();
+  }})
+  .catch(function () {{
+    att.remove();
+    bulle("co", "Le coach", "(connexion perdue — réessaie)");
+    env.disabled = false;
+  }});
+}}
+document.getElementById("f").onsubmit = function (ev) {{
+  ev.preventDefault(); envoyer();
+}};
+q.addEventListener("keydown", function (ev) {{
+  if (ev.key === "Enter" && !ev.shiftKey) {{
+    ev.preventDefault(); envoyer();
+  }}
+}});
+q.focus();
+</script></body></html>"""
 
 
 PROMPT_DOSSIER = (
@@ -3381,6 +3641,38 @@ def serveur_ui(port_voulu=27315):
                                f"padding:40px'>Réglages non enregistrés"
                                f" : {html.escape(str(e))}</body>"
                                ).encode("utf-8"))
+            elif self.path.split("?")[0] == "/coach":
+                try:
+                    taille = int(self.headers.get("Content-Length", 0))
+                    brut = self.rfile.read(taille).decode("utf-8")
+                    q = (urllib.parse.parse_qs(brut).get("q")
+                         or [""])[0].strip()[:1500]
+                    if not q:
+                        ok, txt = False, "Dis-moi quelque chose !"
+                    elif COACH_FIL["occupe"]:
+                        ok, txt = False, ("Je finis de répondre au "
+                                          "message précédent — renvoie "
+                                          "le tien dans un instant.")
+                    else:
+                        COACH_FIL["occupe"] = True
+                        try:
+                            cfg_c = CFG_LIVE.get("ref")
+                            if not isinstance(cfg_c, dict):
+                                cfg_c = json.loads(
+                                    CONFIG_PATH.read_text(
+                                        encoding="utf-8"))
+                            ok, txt = coach_repondre(q, cfg_c)
+                        finally:
+                            COACH_FIL["occupe"] = False
+                    self._rep(200, "application/json",
+                              json.dumps({"ok": ok, "txt": txt},
+                                         ensure_ascii=False)
+                              .encode("utf-8"))
+                except Exception as e_:
+                    self._rep(200, "application/json", json.dumps(
+                        {"ok": False,
+                         "txt": f"Pépin côté moteur : {e_}"},
+                        ensure_ascii=False).encode("utf-8"))
             else:
                 self._rep(404, "text/plain", b"?")
 
@@ -3471,6 +3763,9 @@ def serveur_ui(port_voulu=27315):
             elif chemin == "/page/reglages":
                 self._rep(200, "text/html",
                           page_reglages().encode("utf-8"))
+            elif chemin == "/page/coach":
+                self._rep(200, "text/html",
+                          page_coach().encode("utf-8"))
             elif chemin == "/page/dossier":
                 fich = BASE / "dossier.html"
                 neuf = "neuf=1" in self.path
